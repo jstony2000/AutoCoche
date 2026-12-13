@@ -13,8 +13,8 @@ android {
         // targetSdk 28 permite activar Wi-Fi y Bluetooth directamente en apps personales (APK)
         // y Android 15/16 permite instalar APK con targetSdk >= 24 sin necesidad de ADB.
         targetSdk = 28
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     buildTypes {

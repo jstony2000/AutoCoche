@@ -157,6 +157,7 @@ class MusicPlayerService : Service() {
 
     private fun loadAndPlayFolder(treeUri: Uri, folderName: String) {
         currentFolderName = folderName
+        startForegroundSafely(buildLoadingNotification(folderName))
         scanJob?.cancel()
         scanJob = serviceScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -180,6 +181,7 @@ class MusicPlayerService : Service() {
                     shuffle = shuffleEnabled,
                     errorMessage = "No se encontraron archivos de música en '$folderName'."
                 )
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return@launch
             }
@@ -408,6 +410,10 @@ class MusicPlayerService : Service() {
         )
 
         val notif = buildNotification(isPlaying, track)
+        startForegroundSafely(notif)
+    }
+
+    private fun startForegroundSafely(notif: Notification) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -424,6 +430,15 @@ class MusicPlayerService : Service() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun buildLoadingNotification(folderName: String): Notification {
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("AutoCoche")
+            .setContentText("Buscando música en $folderName...")
+            .setOngoing(true)
+            .build()
     }
 
     @Suppress("DEPRECATION")

@@ -147,6 +147,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etWifiPass: EditText
     private lateinit var btnDelayCycle: Button
 
+    // Copia de seguridad y versión
+    private lateinit var btnExportConfig: Button
+    private lateinit var btnImportConfig: Button
+    private lateinit var tvAppVersion: TextView
+
     private var flowJob: Job? = null
     private var pendingActionAfterPerms: (() -> Unit)? = null
 
@@ -182,6 +187,22 @@ class MainActivity : AppCompatActivity() {
             selectAndSaveFolder(treeUri.toString(), folderName)
             setMusicMode(MODE_FOLDER)
             tvStatus.text = "Carpeta guardada: $folderName"
+        }
+    }
+
+    private val exportConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            exportSettingsToUri(uri)
+        }
+    }
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            importSettingsFromUri(uri)
         }
     }
 
@@ -275,6 +296,10 @@ class MainActivity : AppCompatActivity() {
         etWifiSsid = findViewById(R.id.etWifiSsid)
         etWifiPass = findViewById(R.id.etWifiPass)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
+
+        btnExportConfig = findViewById(R.id.btnExportConfig)
+        btnImportConfig = findViewById(R.id.btnImportConfig)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
     }
 
     override fun onStart() {
@@ -286,7 +311,13 @@ class MainActivity : AppCompatActivity() {
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
         }
         ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        maybeAutoDetectCarWifi()
         refreshHardwarePills()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        flushEditableFieldsSync()
     }
 
     override fun onStop() {
@@ -435,6 +466,14 @@ class MainActivity : AppCompatActivity() {
         etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
         updateWifiSavedStatusUi()
 
+        val versionName = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (_: Exception) {
+            "1.4.0"
+        }
+        tvAppVersion.text = "AutoCoche v$versionName"
+
         val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
         applyMusicModeUi(mode)
     }
@@ -557,6 +596,10 @@ class MainActivity : AppCompatActivity() {
                     etWifiSsid.requestFocus()
                     return@ensurePermissionsAndRun
                 }
+                prefs.edit()
+                    .putString(KEY_WIFI_SSID, ssid)
+                    .putString(KEY_WIFI_PASS, pass)
+                    .commit()
                 registerWifiSuggestion(getWifiManager(), ssid, pass)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val launched = launchSaveWifiToSystem(ssid, pass)
@@ -618,6 +661,127 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putString(KEY_PLAYLIST_URL, s?.toString()?.trim() ?: "").apply()
             }
         })
+
+        btnExportConfig.setOnClickListener {
+            flushEditableFieldsSync()
+            exportConfigLauncher.launch("AutoCoche-ajustes.json")
+        }
+
+        btnImportConfig.setOnClickListener {
+            importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+    }
+
+    private fun flushEditableFieldsSync() {
+        try {
+            val ssid = etWifiSsid.text?.toString()?.trim() ?: ""
+            val pass = etWifiPass.text?.toString() ?: "66668888"
+            val playlist = etPlaylistUrl.text?.toString()?.trim() ?: ""
+            prefs.edit()
+                .putString(KEY_WIFI_SSID, ssid)
+                .putString(KEY_WIFI_PASS, pass)
+                .putString(KEY_PLAYLIST_URL, playlist)
+                .commit()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun maybeAutoDetectCarWifi() {
+        if (getConfiguredWifiSsid().isNotBlank()) return
+        val wifiManager = getWifiManager()
+        val current = getCurrentWifiSsid(wifiManager) ?: return
+        val lower = current.lowercase()
+        val looksLikeCar = lower.contains("car") ||
+            lower.contains("auto") ||
+            lower.contains("smeg") ||
+            lower.contains("carlink") ||
+            lower.contains("box")
+        if (looksLikeCar) {
+            etWifiSsid.setText(current)
+            prefs.edit().putString(KEY_WIFI_SSID, current).commit()
+            updateWifiSavedStatusUi()
+            tvStatus.text = "Red Wi-Fi del coche detectada automáticamente: $current"
+        }
+    }
+
+    private fun exportSettingsToUri(uri: Uri) {
+        try {
+            val json = JSONObject().apply {
+                put("version", 1)
+                put(KEY_DEVICE_MAC, prefs.getString(KEY_DEVICE_MAC, "") ?: "")
+                put(KEY_DEVICE_NAME, prefs.getString(KEY_DEVICE_NAME, "") ?: "")
+                put(KEY_WIFI_SSID, getConfiguredWifiSsid())
+                put(KEY_WIFI_PASS, getConfiguredWifiPass())
+                put(KEY_DELAY_SECONDS, prefs.getInt(KEY_DELAY_SECONDS, 8))
+                put(KEY_AUTO_PLAY, prefs.getBoolean(KEY_AUTO_PLAY, true))
+                put(KEY_PLAYLIST_URL, prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
+                put(KEY_MUSIC_MODE, prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP)
+                put(KEY_MUSIC_APP_PKG, prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG)
+                put(KEY_MUSIC_APP_NAME, prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME)
+                put(KEY_SAVED_APPS_JSON, prefs.getString(KEY_SAVED_APPS_JSON, "") ?: "")
+                put(KEY_SHUFFLE, prefs.getBoolean(KEY_SHUFFLE, false))
+            }
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toString(2).toByteArray(Charsets.UTF_8))
+            }
+            tvStatus.text = "✅ Copia de seguridad guardada."
+            Toast.makeText(this, "Ajustes exportados correctamente.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "No se pudo exportar: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importSettingsFromUri(uri: Uri) {
+        try {
+            val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            } ?: throw IllegalStateException("Archivo vacío")
+            val json = JSONObject(content)
+            val editor = prefs.edit()
+            json.optString(KEY_DEVICE_MAC).takeIf { it.isNotBlank() }?.let {
+                editor.putString(KEY_DEVICE_MAC, it)
+            }
+            json.optString(KEY_DEVICE_NAME).takeIf { it.isNotBlank() }?.let {
+                editor.putString(KEY_DEVICE_NAME, it)
+            }
+            if (json.has(KEY_WIFI_SSID)) {
+                editor.putString(KEY_WIFI_SSID, json.optString(KEY_WIFI_SSID, "").trim())
+            }
+            if (json.has(KEY_WIFI_PASS)) {
+                editor.putString(KEY_WIFI_PASS, json.optString(KEY_WIFI_PASS, "66668888"))
+            }
+            if (json.has(KEY_DELAY_SECONDS)) {
+                editor.putInt(KEY_DELAY_SECONDS, json.optInt(KEY_DELAY_SECONDS, 8))
+            }
+            if (json.has(KEY_AUTO_PLAY)) {
+                editor.putBoolean(KEY_AUTO_PLAY, json.optBoolean(KEY_AUTO_PLAY, true))
+            }
+            if (json.has(KEY_PLAYLIST_URL)) {
+                editor.putString(KEY_PLAYLIST_URL, json.optString(KEY_PLAYLIST_URL, "").trim())
+            }
+            json.optString(KEY_MUSIC_MODE).takeIf { it == MODE_APP || it == MODE_FOLDER }?.let {
+                editor.putString(KEY_MUSIC_MODE, it)
+            }
+            json.optString(KEY_MUSIC_APP_PKG).takeIf { it.isNotBlank() }?.let {
+                editor.putString(KEY_MUSIC_APP_PKG, it)
+            }
+            json.optString(KEY_MUSIC_APP_NAME).takeIf { it.isNotBlank() }?.let {
+                editor.putString(KEY_MUSIC_APP_NAME, it)
+            }
+            json.optString(KEY_SAVED_APPS_JSON).takeIf { it.isNotBlank() }?.let {
+                editor.putString(KEY_SAVED_APPS_JSON, it)
+            }
+            if (json.has(KEY_SHUFFLE)) {
+                editor.putBoolean(KEY_SHUFFLE, json.optBoolean(KEY_SHUFFLE, false))
+            }
+            editor.commit()
+            loadSavedSettings()
+            refreshHardwarePills()
+            tvStatus.text = "✅ Ajustes restaurados (Bluetooth, Wi-Fi y música)."
+            Toast.makeText(this, "Ajustes importados correctamente.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Archivo no válido: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ==================== GESTIÓN DE APPS DE MÚSICA GUARDADAS ====================
@@ -918,7 +1082,7 @@ class MainActivity : AppCompatActivity() {
                 tvWifiSavedStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             }
             else -> {
-                tvWifiSavedStatus.text = "Pulsa 'Guardar en Android' una vez para reconexión directa"
+                tvWifiSavedStatus.text = "Pulsa 'Guardar red' una vez para reconexión directa"
                 tvWifiSavedStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
             }
         }
@@ -1384,20 +1548,22 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
 
-        val ssids = try {
+        val scanned = try {
             wifiManager.scanResults
                 .mapNotNull { it.SSID?.trim() }
                 .filter { it.isNotBlank() }
-                .distinct()
-                .sortedWith(
-                    compareByDescending<String> {
-                        val lower = it.lowercase()
-                        lower.contains("car") || lower.contains("auto") || lower.contains("smeg")
-                    }.thenBy { it.lowercase() }
-                )
         } catch (_: SecurityException) {
             emptyList()
         }
+        val currentConnected = getCurrentWifiSsid(wifiManager)
+        val ssids = (listOfNotNull(currentConnected) + scanned)
+            .distinct()
+            .sortedWith(
+                compareByDescending<String> {
+                    val lower = it.lowercase()
+                    lower.contains("car") || lower.contains("auto") || lower.contains("smeg")
+                }.thenBy { it.lowercase() }
+            )
 
         if (ssids.isEmpty()) {
             val msg = if (!isLocationEnabled()) {

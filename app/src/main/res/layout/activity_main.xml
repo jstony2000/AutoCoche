@@ -167,8 +167,8 @@
             android:visibility="gone"
             app:backgroundTint="#7F1D1D"
             app:cornerRadius="12dp"
-            app:insetBottom="0dp"
-            app:insetTop="0dp" />
+            android:insetBottom="0dp"
+            android:insetTop="0dp" />
 
         <!-- MINI REPRODUCTOR INTEGRADO (visible al reproducir carpeta local) -->
         <LinearLayout
@@ -224,8 +224,8 @@
                     android:textSize="16dp"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPlayerToggle"
@@ -241,8 +241,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_green"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPlayerNext"
@@ -257,8 +257,8 @@
                     android:textSize="16dp"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPlayerShuffle"
@@ -273,8 +273,8 @@
                     android:textSize="15dp"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPlayerStop"
@@ -288,8 +288,8 @@
                     android:textSize="15dp"
                     app:backgroundTint="#7F1D1D"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -347,8 +347,8 @@
                 android:textStyle="bold"
                 app:backgroundTint="@color/accent_blue"
                 app:cornerRadius="12dp"
-                app:insetBottom="0dp"
-                app:insetTop="0dp" />
+                android:insetBottom="0dp"
+                android:insetTop="0dp" />
 
             <View
                 android:layout_width="match_parent"
@@ -453,8 +453,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSaveWifiSystem"
@@ -475,8 +475,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
 
             <View
@@ -520,8 +520,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -569,8 +569,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_blue"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnModeFolder"
@@ -591,8 +591,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
 
             <!-- PANEL MODO APP DE MÚSICA -->
@@ -637,8 +637,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_blue"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -734,8 +734,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_blue"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -778,8 +778,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -835,8 +835,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnImportConfig"
@@ -857,8 +857,8 @@
                     android:textStyle="bold"
                     app:backgroundTint="#1E293B"
                     app:cornerRadius="12dp"
-                    app:insetBottom="0dp"
-                    app:insetTop="0dp" />
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp" />
             </LinearLayout>
         </LinearLayout>
 

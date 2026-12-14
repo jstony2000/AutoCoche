@@ -57,6 +57,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
@@ -147,10 +148,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etWifiPass: EditText
     private lateinit var btnDelayCycle: Button
 
-    // Copia de seguridad y versión
+    // Actualizaciones, copia de seguridad y versión
+    private lateinit var tvUpdateStatus: TextView
+    private lateinit var btnCheckUpdate: Button
     private lateinit var btnExportConfig: Button
     private lateinit var btnImportConfig: Button
     private lateinit var tvAppVersion: TextView
+
+    private var availableUpdate: UpdateInfo? = null
+    private var pendingUpdateApkFile: File? = null
+    private var updateJob: Job? = null
 
     private var flowJob: Job? = null
     private var pendingActionAfterPerms: (() -> Unit)? = null
@@ -206,6 +213,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val unknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkFile = pendingUpdateApkFile
+        if (apkFile != null && apkFile.exists() && canInstallUnknownApps()) {
+            pendingUpdateApkFile = null
+            launchApkInstaller(apkFile)
+        } else if (apkFile != null) {
+            tvUpdateStatus.text = "Activa 'Permitir desde esta fuente' para instalar la actualización."
+            tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+        }
+    }
+
     private val addWifiNetworkLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -254,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         observeLocalPlayer()
         registerWifiNetworkObserver()
         refreshHardwarePills()
+        checkForAppUpdate(silent = true)
     }
 
     private fun bindViews() {
@@ -297,6 +318,8 @@ class MainActivity : AppCompatActivity() {
         etWifiPass = findViewById(R.id.etWifiPass)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
 
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         btnExportConfig = findViewById(R.id.btnExportConfig)
         btnImportConfig = findViewById(R.id.btnImportConfig)
         tvAppVersion = findViewById(R.id.tvAppVersion)
@@ -466,13 +489,9 @@ class MainActivity : AppCompatActivity() {
         etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
         updateWifiSavedStatusUi()
 
-        val versionName = try {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0).versionName
-        } catch (_: Exception) {
-            "1.4.0"
-        }
-        tvAppVersion.text = "AutoCoche v$versionName"
+        val versionName = AppUpdater.getInstalledVersionName(this)
+        val versionCode = AppUpdater.getInstalledVersionCode(this)
+        tvAppVersion.text = "AutoCoche v$versionName (build $versionCode)"
 
         val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
         applyMusicModeUi(mode)
@@ -662,6 +681,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        btnCheckUpdate.setOnClickListener {
+            if (updateJob?.isActive == true) return@setOnClickListener
+            val readyUpdate = availableUpdate
+            if (readyUpdate != null) {
+                downloadAndInstallUpdate(readyUpdate)
+            } else {
+                checkForAppUpdate(silent = false)
+            }
+        }
+
         btnExportConfig.setOnClickListener {
             flushEditableFieldsSync()
             exportConfigLauncher.launch("AutoCoche-ajustes.json")
@@ -669,6 +698,140 @@ class MainActivity : AppCompatActivity() {
 
         btnImportConfig.setOnClickListener {
             importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+    }
+
+    private fun canInstallUnknownApps(): Boolean {
+        return try {
+            packageManager.canRequestPackageInstalls()
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun checkForAppUpdate(silent: Boolean) {
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            if (!silent) {
+                btnCheckUpdate.isEnabled = false
+                tvUpdateStatus.text = "Comprobando si hay una versión nueva..."
+                tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            }
+
+            when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
+                is UpdateCheckResult.Available -> {
+                    availableUpdate = res.info
+                    val notesSuffix = if (res.info.notes.isNotBlank()) "\n${res.info.notes}" else ""
+                    tvUpdateStatus.text = "✨ Nueva versión v${res.info.versionName} (build ${res.info.versionCode}) disponible.$notesSuffix"
+                    tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_green))
+                    btnCheckUpdate.text = "Actualizar a v${res.info.versionName}"
+                    btnCheckUpdate.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(this@MainActivity, R.color.accent_green)
+                    )
+                    btnCheckUpdate.setTextColor(android.graphics.Color.parseColor("#052E16"))
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    availableUpdate = null
+                    if (!silent) {
+                        tvUpdateStatus.text = "✅ Tienes la última versión (v${res.currentVersionName}, build ${res.currentVersionCode})."
+                        tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_green))
+                    }
+                    resetUpdateButtonStyle()
+                }
+                is UpdateCheckResult.Error -> {
+                    if (!silent) {
+                        tvUpdateStatus.text = res.message
+                        tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
+                    }
+                    resetUpdateButtonStyle()
+                }
+            }
+            btnCheckUpdate.isEnabled = true
+        }
+    }
+
+    private fun resetUpdateButtonStyle() {
+        btnCheckUpdate.text = "Buscar actualización"
+        btnCheckUpdate.backgroundTintList = ColorStateList.valueOf(android.graphics.Color.parseColor("#1E293B"))
+        btnCheckUpdate.setTextColor(android.graphics.Color.parseColor("#38BDF8"))
+    }
+
+    private fun downloadAndInstallUpdate(info: UpdateInfo) {
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            btnCheckUpdate.isEnabled = false
+            tvUpdateStatus.text = "Descargando AutoCoche v${info.versionName}... 0%"
+            tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_cyan))
+
+            val download = AppUpdater.downloadAndVerifyApk(this@MainActivity, info) { pct ->
+                runOnUiThread {
+                    tvUpdateStatus.text = "Descargando AutoCoche v${info.versionName}... $pct%"
+                }
+            }
+
+            btnCheckUpdate.isEnabled = true
+            when (download) {
+                is UpdateDownloadResult.Error -> {
+                    tvUpdateStatus.text = download.message
+                    tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_red))
+                }
+                is UpdateDownloadResult.Ready -> {
+                    flushEditableFieldsSync()
+                    if (!download.signatureMatches) {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Firma diferente detectada")
+                            .setMessage(
+                                "La versión instalada usa una firma distinta a la oficial fija. " +
+                                    "Exporta primero tu copia de seguridad, desinstala la versión anterior una sola vez e instala la nueva."
+                            )
+                            .setPositiveButton("Entendido", null)
+                            .show()
+                        tvUpdateStatus.text = "Firma distinta a la instalada: exporta copia y reinstala una vez."
+                        tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
+                        return@launch
+                    }
+
+                    if (!canInstallUnknownApps()) {
+                        pendingUpdateApkFile = download.apkFile
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Permiso para instalar actualizaciones")
+                            .setMessage(
+                                "Activa 'Permitir desde esta fuente' para AutoCoche y vuelve atrás: la actualización se abrirá sola."
+                            )
+                            .setPositiveButton("Abrir permiso") { _, _ ->
+                                try {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                    unknownSourcesLauncher.launch(intent)
+                                } catch (_: Exception) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "No se pudo abrir el ajuste de apps desconocidas.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                            .setNegativeButton("Cancelar", null)
+                            .show()
+                        return@launch
+                    }
+
+                    launchApkInstaller(download.apkFile)
+                }
+            }
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            tvUpdateStatus.text = "Abriendo instalador de Android para actualizar..."
+            tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+            startActivity(AppUpdater.buildInstallIntent(this, apkFile))
+        } catch (e: Exception) {
+            tvUpdateStatus.text = "No se pudo abrir el instalador: ${e.localizedMessage ?: "error"}"
+            tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_red))
         }
     }
 

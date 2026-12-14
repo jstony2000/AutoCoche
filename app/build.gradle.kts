@@ -13,29 +13,36 @@ android {
         // targetSdk 28 permite activar Wi-Fi y Bluetooth directamente en apps personales (APK)
         // y Android 15/16 permite instalar APK con targetSdk >= 24 sin necesidad de ADB.
         targetSdk = 28
-        versionCode = 5
-        versionName = "1.4.0"
+        // versionCode siempre estrictamente creciente en GitHub Actions para evitar conflictos al actualizar
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 6
+        versionName = "1.5.0"
     }
 
     signingConfigs {
-        // Firma fija en todas las compilaciones (GitHub Actions y local) para poder
-        // actualizar el APK encima sin desinstalar y conservando toda la configuración.
+        // Firma fija obligatoria en todas las compilaciones (GitHub Actions y local)
+        // para actualizar el APK encima sin desinstalar y conservando toda la configuración.
         val fixedKeystore = file("autocoche.keystore")
+        require(fixedKeystore.exists()) {
+            "Falta app/autocoche.keystore: es obligatorio para firmar todas las actualizaciones con la misma clave."
+        }
         getByName("debug") {
-            if (fixedKeystore.exists()) {
-                storeFile = fixedKeystore
-                storePassword = "autocoche123"
-                keyAlias = "autocoche"
-                keyPassword = "autocoche123"
-            }
+            storeFile = fixedKeystore
+            storePassword = "autocoche123"
+            keyAlias = "autocoche"
+            keyPassword = "autocoche123"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
         create("release") {
-            if (fixedKeystore.exists()) {
-                storeFile = fixedKeystore
-                storePassword = "autocoche123"
-                keyAlias = "autocoche"
-                keyPassword = "autocoche123"
-            }
+            storeFile = fixedKeystore
+            storePassword = "autocoche123"
+            keyAlias = "autocoche"
+            keyPassword = "autocoche123"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

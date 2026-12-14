@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,15 +26,58 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build Signed APK
         run: gradle assembleDebug
 
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk AutoCoche.apk
 
-      - name: Upload AutoCoche.apk
+      - name: Verify Fixed Signing Certificate (SHA-256)
+        run: |
+          EXPECTED_SHA256="A2:1D:ED:44:48:E2:20:13:A9:E1:90:B6:72:B2:8D:05:BE:88:BC:3D:73:29:F9:81:12:F4:8C:AC:08:EC:A9:96"
+          CERT_INFO=$(keytool -printcert -jarfile AutoCoche.apk)
+          echo "$CERT_INFO"
+          if ! echo "$CERT_INFO" | grep -qi "$EXPECTED_SHA256"; then
+            echo "::error::La firma del APK no coincide con autocoche.keystore ($EXPECTED_SHA256)."
+            exit 1
+          fi
+          echo "Firma fija verificada correctamente: $EXPECTED_SHA256"
+
+      - name: Generate version.json for In-App Updater
+        id: meta
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          TAG="v${VERSION_NAME}-b${VERSION_CODE}"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg tag "$TAG" \
+            --arg apkUrl "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/AutoCoche.apk" \
+            --arg notes "$COMMIT_MSG" \
+            '{versionCode: $versionCode, versionName: $versionName, tag: $tag, apkUrl: $apkUrl, notes: $notes}' > version.json
+          cat version.json
+
+      - name: Upload AutoCoche.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AutoCoche-APK
           path: AutoCoche.apk
           retention-days: 90
+
+      - name: Publish GitHub Release (Direct APK + In-App Updater)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION_NAME="${{ steps.meta.outputs.version_name }}"
+          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          gh release create "$TAG" AutoCoche.apk version.json \
+            --title "AutoCoche v${VERSION_NAME} (build ${VERSION_CODE})" \
+            --notes "${COMMIT_MSG}" \
+            --latest

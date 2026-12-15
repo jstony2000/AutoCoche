@@ -16,7 +16,7 @@ android {
         // versionCode siempre estrictamente creciente en GitHub Actions para evitar conflictos al actualizar
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 6
-        versionName = "1.5.0"
+        versionName = "1.6.0"
     }
 
     signingConfigs {

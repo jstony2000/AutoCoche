@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -30,7 +31,9 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
@@ -47,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -125,15 +129,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPlayerStop: Button
 
     // Fuente de música
-    private lateinit var btnModeApp: Button
-    private lateinit var btnModeFolder: Button
+    private lateinit var containerQuickMusicSources: LinearLayout
     private lateinit var panelMusicApp: LinearLayout
     private lateinit var panelMusicFolder: LinearLayout
-    private lateinit var tvSelectedMusicApp: TextView
     private lateinit var btnPickMusicApp: Button
     private lateinit var switchAutoPlay: SwitchCompat
     private lateinit var etPlaylistUrl: EditText
-    private lateinit var tvSelectedFolder: TextView
     private lateinit var btnPickFolder: Button
     private lateinit var switchShuffle: SwitchCompat
     private lateinit var btnPlayFolderNow: Button
@@ -296,15 +297,12 @@ class MainActivity : AppCompatActivity() {
         btnPlayerShuffle = findViewById(R.id.btnPlayerShuffle)
         btnPlayerStop = findViewById(R.id.btnPlayerStop)
 
-        btnModeApp = findViewById(R.id.btnModeApp)
-        btnModeFolder = findViewById(R.id.btnModeFolder)
+        containerQuickMusicSources = findViewById(R.id.containerQuickMusicSources)
         panelMusicApp = findViewById(R.id.panelMusicApp)
         panelMusicFolder = findViewById(R.id.panelMusicFolder)
-        tvSelectedMusicApp = findViewById(R.id.tvSelectedMusicApp)
         btnPickMusicApp = findViewById(R.id.btnPickMusicApp)
         switchAutoPlay = findViewById(R.id.switchAutoPlay)
         etPlaylistUrl = findViewById(R.id.etPlaylistUrl)
-        tvSelectedFolder = findViewById(R.id.tvSelectedFolder)
         btnPickFolder = findViewById(R.id.btnPickFolder)
         switchShuffle = findViewById(R.id.switchShuffle)
         btnPlayFolderNow = findViewById(R.id.btnPlayFolderNow)
@@ -469,17 +467,6 @@ class MainActivity : AppCompatActivity() {
             "Sin elegir (pulsa Elegir)"
         }
 
-        val appName = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
-        tvSelectedMusicApp.text = appName
-
-        val folderName = prefs.getString(KEY_FOLDER_NAME, null)
-        val folderUri = prefs.getString(KEY_FOLDER_URI, null)
-        tvSelectedFolder.text = if (!folderName.isNullOrBlank() && !folderUri.isNullOrBlank()) {
-            folderName
-        } else {
-            "Sin elegir (pulsa Elegir)"
-        }
-
         val delaySec = prefs.getInt(KEY_DELAY_SECONDS, 8)
         btnDelayCycle.text = "$delaySec seg"
         switchAutoPlay.isChecked = prefs.getBoolean(KEY_AUTO_PLAY, true)
@@ -507,16 +494,7 @@ class MainActivity : AppCompatActivity() {
         panelMusicApp.visibility = if (isFolder) View.GONE else View.VISIBLE
         panelMusicFolder.visibility = if (isFolder) View.VISIBLE else View.GONE
 
-        val activeBg = ContextCompat.getColor(this, R.color.accent_blue)
-        val inactiveBg = android.graphics.Color.parseColor("#1E293B")
-        val activeTxt = android.graphics.Color.WHITE
-        val inactiveTxt = android.graphics.Color.parseColor("#CBD5E1")
-
-        btnModeApp.backgroundTintList = ColorStateList.valueOf(if (!isFolder) activeBg else inactiveBg)
-        btnModeApp.setTextColor(if (!isFolder) activeTxt else inactiveTxt)
-        btnModeFolder.backgroundTintList = ColorStateList.valueOf(if (isFolder) activeBg else inactiveBg)
-        btnModeFolder.setTextColor(if (isFolder) activeTxt else inactiveTxt)
-
+        renderQuickMusicButtons()
         updateBigButtonSubtitle()
     }
 
@@ -559,12 +537,9 @@ class MainActivity : AppCompatActivity() {
             resetBigButton("Secuencia cancelada.")
         }
 
-        // Controles de modo de música
-        btnModeApp.setOnClickListener { setMusicMode(MODE_APP) }
-        btnModeFolder.setOnClickListener { setMusicMode(MODE_FOLDER) }
-
-        btnPickMusicApp.setOnClickListener { showMusicAppMenu() }
-        btnPickFolder.setOnClickListener { showMusicFolderMenu() }
+        // Añadir nueva app o nueva carpeta a los botones rápidos
+        btnPickMusicApp.setOnClickListener { showInstalledAppsPicker() }
+        btnPickFolder.setOnClickListener { folderPickerLauncher.launch(null) }
 
         btnPlayFolderNow.setOnClickListener {
             val uri = prefs.getString(KEY_FOLDER_URI, null)
@@ -966,8 +941,10 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        if (list.none { it.pkg == DEFAULT_MUSIC_PKG }) {
-            list.add(0, SavedApp(DEFAULT_MUSIC_PKG, DEFAULT_MUSIC_NAME))
+        if (raw == null || (list.isEmpty() && getSavedFolders().isEmpty())) {
+            if (list.none { it.pkg == DEFAULT_MUSIC_PKG }) {
+                list.add(0, SavedApp(DEFAULT_MUSIC_PKG, DEFAULT_MUSIC_NAME))
+            }
         }
         return list
     }
@@ -987,34 +964,184 @@ class MainActivity : AppCompatActivity() {
         saveMusicAppsList(saved)
 
         prefs.edit()
+            .putString(KEY_MUSIC_MODE, MODE_APP)
             .putString(KEY_MUSIC_APP_PKG, pkg)
             .putString(KEY_MUSIC_APP_NAME, name)
             .apply()
-        tvSelectedMusicApp.text = name
-        updateBigButtonSubtitle()
-        tvStatus.text = "App de música guardada: $name"
+        applyMusicModeUi(MODE_APP)
+        tvStatus.text = "Música seleccionada: 🎵 $name"
     }
 
-    private fun showMusicAppMenu() {
-        val saved = getSavedMusicApps()
-        val currentPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+    private fun renderQuickMusicButtons() {
+        containerQuickMusicSources.removeAllViews()
 
-        val items = mutableListOf<String>()
-        saved.forEach { app ->
-            val mark = if (app.pkg == currentPkg) " ✓" else ""
-            items.add("🎵 ${app.name}$mark")
-        }
-        items.add("➕ Elegir otra app instalada...")
+        val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+        val activeAppPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+        val activeFolderUri = prefs.getString(KEY_FOLDER_URI, null)
 
-        AlertDialog.Builder(this)
-            .setTitle("Tus apps de música guardadas")
-            .setItems(items.toTypedArray()) { _, which ->
-                if (which < saved.size) {
-                    val chosen = saved[which]
-                    selectAndSaveMusicApp(chosen.pkg, chosen.name)
+        val savedApps = getSavedMusicApps()
+        val savedFolders = getSavedFolders()
+
+        savedApps.forEach { app ->
+            val isSelected = (mode == MODE_APP && app.pkg == activeAppPkg)
+            val canRemove = savedApps.size > 1 || savedFolders.isNotEmpty()
+            val btn = createQuickMusicButton(
+                label = "🎵 ${app.name}",
+                isSelected = isSelected,
+                onClick = {
+                    selectAndSaveMusicApp(app.pkg, app.name)
+                },
+                onLongClick = if (canRemove) {
+                    { confirmRemoveMusicApp(app) }
                 } else {
-                    showInstalledAppsPicker()
+                    null
                 }
+            )
+            containerQuickMusicSources.addView(btn)
+        }
+
+        savedFolders.forEach { folder ->
+            val isSelected = (mode == MODE_FOLDER && folder.uri == activeFolderUri)
+            val btn = createQuickMusicButton(
+                label = "📁 ${folder.name}",
+                isSelected = isSelected,
+                onClick = {
+                    selectAndSaveFolder(folder.uri, folder.name)
+                    setMusicMode(MODE_FOLDER)
+                    tvStatus.text = "Música seleccionada: 📁 ${folder.name}"
+                },
+                onLongClick = { confirmRemoveMusicFolder(folder) }
+            )
+            containerQuickMusicSources.addView(btn)
+        }
+    }
+
+    private fun createQuickMusicButton(
+        label: String,
+        isSelected: Boolean,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null
+    ): MaterialButton {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        return MaterialButton(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            text = if (isSelected) "$label  ✓" else label
+            isAllCaps = false
+            textSize = 14f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            insetTop = 0
+            insetBottom = 0
+            cornerRadius = dp(12)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            typeface = Typeface.create(typeface, Typeface.BOLD)
+
+            val bgColor = if (isSelected) {
+                ContextCompat.getColor(this@MainActivity, R.color.accent_blue)
+            } else {
+                android.graphics.Color.parseColor("#1E293B")
+            }
+            val txtColor = if (isSelected) {
+                android.graphics.Color.WHITE
+            } else {
+                android.graphics.Color.parseColor("#E2E8F0")
+            }
+            backgroundTintList = ColorStateList.valueOf(bgColor)
+            setTextColor(txtColor)
+            if (isSelected) {
+                strokeWidth = dp(2)
+                strokeColor = ColorStateList.valueOf(android.graphics.Color.parseColor("#93C5FD"))
+            } else {
+                strokeWidth = dp(1)
+                strokeColor = ColorStateList.valueOf(android.graphics.Color.parseColor("#334155"))
+            }
+
+            setOnClickListener { onClick() }
+            if (onLongClick != null) {
+                setOnLongClickListener {
+                    onLongClick()
+                    true
+                }
+            }
+        }
+    }
+
+    private fun confirmRemoveMusicApp(app: SavedApp) {
+        AlertDialog.Builder(this)
+            .setTitle("Quitar acceso rápido")
+            .setMessage("¿Quitar '${app.name}' de tus botones de música?")
+            .setPositiveButton("Quitar") { _, _ ->
+                val saved = getSavedMusicApps()
+                saved.removeAll { it.pkg == app.pkg }
+                val arr = JSONArray()
+                saved.distinctBy { it.pkg }.take(12).forEach { a ->
+                    arr.put(JSONObject().put("pkg", a.pkg).put("name", a.name))
+                }
+                prefs.edit().putString(KEY_SAVED_APPS_JSON, arr.toString()).apply()
+
+                val currentPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG)
+                if (currentPkg == app.pkg) {
+                    val fallbackApp = saved.firstOrNull()
+                    if (fallbackApp != null) {
+                        prefs.edit()
+                            .putString(KEY_MUSIC_APP_PKG, fallbackApp.pkg)
+                            .putString(KEY_MUSIC_APP_NAME, fallbackApp.name)
+                            .apply()
+                    } else {
+                        val fallbackFolder = getSavedFolders().firstOrNull()
+                        if (fallbackFolder != null) {
+                            prefs.edit()
+                                .putString(KEY_MUSIC_MODE, MODE_FOLDER)
+                                .putString(KEY_FOLDER_URI, fallbackFolder.uri)
+                                .putString(KEY_FOLDER_NAME, fallbackFolder.name)
+                                .apply()
+                        }
+                    }
+                }
+                applyMusicModeUi(prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP)
+                tvStatus.text = "Quitado de accesos rápidos: ${app.name}"
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmRemoveMusicFolder(folder: SavedFolder) {
+        AlertDialog.Builder(this)
+            .setTitle("Quitar carpeta rápida")
+            .setMessage("¿Quitar la carpeta '${folder.name}' de tus botones de música?")
+            .setPositiveButton("Quitar") { _, _ ->
+                val saved = getSavedFolders()
+                saved.removeAll { it.uri == folder.uri }
+                saveFoldersList(saved)
+
+                val currentUri = prefs.getString(KEY_FOLDER_URI, null)
+                if (currentUri == folder.uri) {
+                    val nextFolder = saved.firstOrNull()
+                    if (nextFolder != null) {
+                        prefs.edit()
+                            .putString(KEY_FOLDER_URI, nextFolder.uri)
+                            .putString(KEY_FOLDER_NAME, nextFolder.name)
+                            .apply()
+                    } else {
+                        prefs.edit()
+                            .remove(KEY_FOLDER_URI)
+                            .remove(KEY_FOLDER_NAME)
+                            .putString(KEY_MUSIC_MODE, MODE_APP)
+                            .apply()
+                    }
+                }
+                applyMusicModeUi(prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP)
+                tvStatus.text = "Carpeta quitada: ${folder.name}"
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -1102,38 +1229,8 @@ class MainActivity : AppCompatActivity() {
             .putString(KEY_FOLDER_URI, uri)
             .putString(KEY_FOLDER_NAME, name)
             .apply()
-        tvSelectedFolder.text = name
+        renderQuickMusicButtons()
         updateBigButtonSubtitle()
-    }
-
-    private fun showMusicFolderMenu() {
-        val saved = getSavedFolders()
-        if (saved.isEmpty()) {
-            folderPickerLauncher.launch(null)
-            return
-        }
-
-        val currentUri = prefs.getString(KEY_FOLDER_URI, null)
-        val items = mutableListOf<String>()
-        saved.forEach { f ->
-            val mark = if (f.uri == currentUri) " ✓" else ""
-            items.add("📁 ${f.name}$mark")
-        }
-        items.add("➕ Seleccionar otra carpeta del móvil...")
-
-        AlertDialog.Builder(this)
-            .setTitle("Tus carpetas de música guardadas")
-            .setItems(items.toTypedArray()) { _, which ->
-                if (which < saved.size) {
-                    val chosen = saved[which]
-                    selectAndSaveFolder(chosen.uri, chosen.name)
-                    tvStatus.text = "Carpeta seleccionada: ${chosen.name}"
-                } else {
-                    folderPickerLauncher.launch(null)
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
     }
 
     private fun startLocalFolderPlayback(uriStr: String, folderName: String) {

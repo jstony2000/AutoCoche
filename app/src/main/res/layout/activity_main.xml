@@ -629,6 +629,16 @@
                         android:textColor="@color/text_primary"
                         android:textColorHint="#64748B"
                         android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvPlaylistUrlError"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="#F87171"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <!-- OPCIONES MODO CARPETA LOCAL -->
@@ -832,6 +842,16 @@
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:id="@+id/tvBluetoothError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="#F87171"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPickDevice"
                     android:layout_width="match_parent"
@@ -895,6 +915,16 @@
                     android:textSize="14sp" />
 
                 <TextView
+                    android:id="@+id/tvWifiSsidError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="#F87171"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -919,6 +949,16 @@
                     android:textColor="@color/text_primary"
                     android:textColorHint="#64748B"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvWifiPassError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="#F87171"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/tvWifiSavedStatus"

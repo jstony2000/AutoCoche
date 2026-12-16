@@ -153,6 +153,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPickMusicApp: Button
     private lateinit var switchAutoPlay: SwitchCompat
     private lateinit var etPlaylistUrl: EditText
+    private lateinit var tvPlaylistUrlError: TextView
     private lateinit var btnPickFolder: Button
     private lateinit var switchShuffle: SwitchCompat
     private lateinit var btnPlayFolderNow: Button
@@ -162,12 +163,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnProfileTabDs4: MaterialButton
     private lateinit var btnProfileTab3008: MaterialButton
     private lateinit var tvSelectedDevice: TextView
+    private lateinit var tvBluetoothError: TextView
     private lateinit var btnPickDevice: Button
     private lateinit var btnPickWifi: Button
     private lateinit var btnSaveWifiSystem: Button
     private lateinit var tvWifiSavedStatus: TextView
     private lateinit var etWifiSsid: EditText
+    private lateinit var tvWifiSsidError: TextView
     private lateinit var etWifiPass: EditText
+    private lateinit var tvWifiPassError: TextView
     private lateinit var btnDelayCycle: Button
 
     // Actualizaciones, copia de seguridad y versión
@@ -403,6 +407,7 @@ class MainActivity : AppCompatActivity() {
         btnPickMusicApp = findViewById(R.id.btnPickMusicApp)
         switchAutoPlay = findViewById(R.id.switchAutoPlay)
         etPlaylistUrl = findViewById(R.id.etPlaylistUrl)
+        tvPlaylistUrlError = findViewById(R.id.tvPlaylistUrlError)
         btnPickFolder = findViewById(R.id.btnPickFolder)
         switchShuffle = findViewById(R.id.switchShuffle)
         btnPlayFolderNow = findViewById(R.id.btnPlayFolderNow)
@@ -411,12 +416,15 @@ class MainActivity : AppCompatActivity() {
         btnProfileTabDs4 = findViewById(R.id.btnProfileTabDs4)
         btnProfileTab3008 = findViewById(R.id.btnProfileTab3008)
         tvSelectedDevice = findViewById(R.id.tvSelectedDevice)
+        tvBluetoothError = findViewById(R.id.tvBluetoothError)
         btnPickDevice = findViewById(R.id.btnPickDevice)
         btnPickWifi = findViewById(R.id.btnPickWifi)
         btnSaveWifiSystem = findViewById(R.id.btnSaveWifiSystem)
         tvWifiSavedStatus = findViewById(R.id.tvWifiSavedStatus)
         etWifiSsid = findViewById(R.id.etWifiSsid)
+        tvWifiSsidError = findViewById(R.id.tvWifiSsidError)
         etWifiPass = findViewById(R.id.etWifiPass)
+        tvWifiPassError = findViewById(R.id.tvWifiPassError)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
 
         cardAutoUpdate = findViewById(R.id.cardAutoUpdate)
@@ -606,6 +614,7 @@ class MainActivity : AppCompatActivity() {
         switchAutoPlay.isChecked = prefs.getBoolean(KEY_AUTO_PLAY, true)
         switchShuffle.isChecked = prefs.getBoolean(KEY_SHUFFLE, false)
         etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
+        validatePlaylistUrlField(showIfValid = false)
 
         val versionName = AppUpdater.getInstalledVersionName(this)
         val versionCode = AppUpdater.getInstalledVersionCode(this)
@@ -633,12 +642,7 @@ class MainActivity : AppCompatActivity() {
     private fun bindActiveVehicleFields() {
         val profile = vehicleProfileManager.getActiveProfile()
         tvCarConfigTitle.text = "🚗 CONEXIÓN DEL COCHE · ${profile.id.displayName.uppercase()}"
-        tvCarConfigSummary.text = when {
-            profile.isConfigured -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Wi-Fi: ${profile.wifiSsid}"
-            profile.hasBluetooth -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Falta Wi-Fi"
-            profile.hasWifi -> "Wi-Fi: ${profile.wifiSsid} · Falta Bluetooth"
-            else -> "Sin configurar (toca para desplegar)"
-        }
+        updateCarConfigSummary(profile)
         updateProfileTabsUi(profile.id)
 
         tvSelectedDevice.text = if (profile.btDeviceName.isNotBlank() && profile.btDeviceMac.isNotBlank()) {
@@ -654,7 +658,69 @@ class MainActivity : AppCompatActivity() {
         } finally {
             isBindingProfileFields = false
         }
+        clearCarFormErrors()
+        validateWifiPasswordField()
+        if (profile.wifiSsid.isNotBlank()) {
+            validateWifiSsidField(allowEmpty = true)
+        }
         updateWifiSavedStatusUi()
+    }
+
+    private fun applyInputError(input: EditText, errorView: TextView, errorMsg: String?) {
+        if (errorMsg.isNullOrBlank()) {
+            input.setBackgroundResource(R.drawable.bg_input)
+            errorView.text = ""
+            errorView.visibility = View.GONE
+        } else {
+            input.setBackgroundResource(R.drawable.bg_input_error)
+            errorView.text = errorMsg
+            errorView.visibility = View.VISIBLE
+        }
+    }
+
+    private fun clearCarFormErrors() {
+        tvBluetoothError.text = ""
+        tvBluetoothError.visibility = View.GONE
+        applyInputError(etWifiSsid, tvWifiSsidError, null)
+        applyInputError(etWifiPass, tvWifiPassError, null)
+    }
+
+    private fun validateWifiSsidField(allowEmpty: Boolean = false): Boolean {
+        val raw = etWifiSsid.text?.toString().orEmpty()
+        val error = if (allowEmpty && raw.isBlank()) null else FormValidator.validateWifiSsid(raw)
+        applyInputError(etWifiSsid, tvWifiSsidError, error)
+        return error == null
+    }
+
+    private fun validateWifiPasswordField(): Boolean {
+        val raw = etWifiPass.text?.toString().orEmpty()
+        val error = FormValidator.validateWifiPassword(raw)
+        applyInputError(etWifiPass, tvWifiPassError, error)
+        return error == null
+    }
+
+    private fun validatePlaylistUrlField(showIfValid: Boolean = false): Boolean {
+        val raw = etPlaylistUrl.text?.toString().orEmpty()
+        val error = FormValidator.validatePlaylistUrl(raw)
+        applyInputError(etPlaylistUrl, tvPlaylistUrlError, error)
+        if (showIfValid && error != null) {
+            toggleSection(contentMusicSection, tvMusicArrow, expand = true)
+            etPlaylistUrl.requestFocus()
+        }
+        return error == null
+    }
+
+    private fun updateCarConfigSummary(profile: VehicleProfile) {
+        val passErr = FormValidator.validateWifiPassword(profile.wifiPass)
+        val ssidErr = if (profile.wifiSsid.isNotBlank()) FormValidator.validateWifiSsid(profile.wifiSsid) else null
+        tvCarConfigSummary.text = when {
+            ssidErr != null -> "⚠️ Nombre Wi-Fi no válido (revisar)"
+            passErr != null -> "⚠️ Clave Wi-Fi no válida (revisar)"
+            profile.isConfigured -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Wi-Fi: ${profile.wifiSsid}"
+            profile.hasBluetooth -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Falta Wi-Fi"
+            profile.hasWifi -> "Wi-Fi: ${profile.wifiSsid} · Falta Bluetooth"
+            else -> "Sin configurar (toca para desplegar)"
+        }
     }
 
     private fun updateProfileTabsUi(active: VehicleId) {
@@ -946,14 +1012,19 @@ class MainActivity : AppCompatActivity() {
             ensurePermissionsAndRun {
                 val ssid = getConfiguredWifiSsid(active)
                 val pass = getConfiguredWifiPass(active)
-                if (ssid.isBlank()) {
-                    Toast.makeText(
-                        this,
-                        "Primero escribe o busca el nombre de la red Wi-Fi de ${active.displayName}.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    etWifiSsid.requestFocus()
+                val ssidOk = validateWifiSsidField(allowEmpty = false)
+                val passOk = validateWifiPasswordField()
+                if (!ssidOk || !passOk) {
                     toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+                    val msg = if (!ssidOk) {
+                        etWifiSsid.requestFocus()
+                        FormValidator.validateWifiSsid(ssid)
+                    } else {
+                        etWifiPass.requestFocus()
+                        FormValidator.validateWifiPassword(pass)
+                    }
+                    tvStatus.text = "⚠️ ${msg ?: "Revisa los datos Wi-Fi antes de guardar."}"
+                    Toast.makeText(this, msg ?: "Revisa los campos marcados en rojo.", Toast.LENGTH_LONG).show()
                     return@ensurePermissionsAndRun
                 }
                 vehicleProfileManager.saveWifi(active, ssid, pass, sync = true)
@@ -983,14 +1054,9 @@ class MainActivity : AppCompatActivity() {
                 if (isBindingProfileFields) return
                 val active = vehicleProfileManager.getActiveVehicle()
                 vehicleProfileManager.saveWifiSsid(active, s?.toString()?.trim() ?: "")
+                validateWifiSsidField(allowEmpty = true)
                 updateWifiSavedStatusUi()
-                val updatedProfile = vehicleProfileManager.getProfile(active)
-                tvCarConfigSummary.text = when {
-                    updatedProfile.isConfigured -> "BT: ${updatedProfile.btDeviceName.ifBlank { updatedProfile.btDeviceMac }} · Wi-Fi: ${updatedProfile.wifiSsid}"
-                    updatedProfile.hasBluetooth -> "BT: ${updatedProfile.btDeviceName.ifBlank { updatedProfile.btDeviceMac }} · Falta Wi-Fi"
-                    updatedProfile.hasWifi -> "Wi-Fi: ${updatedProfile.wifiSsid} · Falta Bluetooth"
-                    else -> "Sin configurar (toca para desplegar)"
-                }
+                updateCarConfigSummary(vehicleProfileManager.getProfile(active))
                 evaluateWifiVehicleConnection(triggerAutoFlow = false)
                 refreshHardwarePills()
                 updateVehicleButtonsUi()
@@ -1004,7 +1070,9 @@ class MainActivity : AppCompatActivity() {
                 if (isBindingProfileFields) return
                 val active = vehicleProfileManager.getActiveVehicle()
                 vehicleProfileManager.saveWifiPass(active, s?.toString() ?: "")
+                validateWifiPasswordField()
                 updateWifiSavedStatusUi()
+                updateCarConfigSummary(vehicleProfileManager.getProfile(active))
             }
         })
 
@@ -1029,6 +1097,7 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 prefs.edit().putString(KEY_PLAYLIST_URL, s?.toString()?.trim() ?: "").apply()
+                validatePlaylistUrlField(showIfValid = false)
             }
         })
 
@@ -1927,6 +1996,9 @@ class MainActivity : AppCompatActivity() {
                 vehicleProfileManager.saveBluetooth(vehicle, chosen.address, name)
                 if (vehicleProfileManager.getActiveVehicle() == vehicle) {
                     tvSelectedDevice.text = name
+                    tvBluetoothError.text = ""
+                    tvBluetoothError.visibility = View.GONE
+                    updateCarConfigSummary(vehicleProfileManager.getProfile(vehicle))
                 }
                 tvStatus.text = "Bluetooth guardado para ${vehicle.displayName}: $name"
                 updateVehicleButtonsUi()
@@ -1964,15 +2036,53 @@ class MainActivity : AppCompatActivity() {
         val playlistUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim() ?: ""
 
         if (targetMac.isBlank()) {
-            tvStatus.text = "Primero elige el dispositivo Bluetooth de tu ${vehicle.displayName}."
+            val btErr = FormValidator.validateBluetooth(profile)
+            tvBluetoothError.text = btErr ?: ""
+            tvBluetoothError.visibility = View.VISIBLE
+            tvStatus.text = btErr ?: "Primero elige el dispositivo Bluetooth de tu ${vehicle.displayName}."
             showPairedDevicesPicker(vehicle = vehicle, startAfterPick = true)
             return
+        } else {
+            tvBluetoothError.text = ""
+            tvBluetoothError.visibility = View.GONE
         }
 
         if (wifiSsid.isBlank()) {
+            applyInputError(etWifiSsid, tvWifiSsidError, FormValidator.validateWifiSsid(wifiSsid))
             tvStatus.text = "Falta indicar la red Wi-Fi concreta de tu ${vehicle.displayName}."
             showWifiNetworksPicker(vehicle = vehicle, startAfterPick = true)
             return
+        }
+
+        val ssidErr = FormValidator.validateWifiSsid(wifiSsid)
+        if (ssidErr != null) {
+            switchActiveVehicle(vehicle)
+            toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+            applyInputError(etWifiSsid, tvWifiSsidError, ssidErr)
+            etWifiSsid.requestFocus()
+            tvStatus.text = "⚠️ $ssidErr"
+            return
+        }
+
+        val passErr = FormValidator.validateWifiPassword(wifiPass)
+        if (passErr != null) {
+            switchActiveVehicle(vehicle)
+            toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+            applyInputError(etWifiPass, tvWifiPassError, passErr)
+            etWifiPass.requestFocus()
+            tvStatus.text = "⚠️ $passErr"
+            return
+        }
+
+        if (musicMode == MODE_APP) {
+            val urlErr = FormValidator.validatePlaylistUrl(playlistUrl)
+            if (urlErr != null) {
+                toggleSection(contentMusicSection, tvMusicArrow, expand = true)
+                applyInputError(etPlaylistUrl, tvPlaylistUrlError, urlErr)
+                etPlaylistUrl.requestFocus()
+                tvStatus.text = "⚠️ $urlErr"
+                return
+            }
         }
 
         if (musicMode == MODE_FOLDER && folderUri.isNullOrBlank()) {

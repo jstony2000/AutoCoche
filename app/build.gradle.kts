@@ -15,8 +15,8 @@ android {
         targetSdk = 28
         // versionCode siempre estrictamente creciente en GitHub Actions para evitar conflictos al actualizar
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 7
-        versionName = "1.7.0"
+        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 8
+        versionName = "1.8.0"
     }
 
     signingConfigs {

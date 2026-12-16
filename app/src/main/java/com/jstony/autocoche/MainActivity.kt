@@ -33,6 +33,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -110,6 +111,7 @@ class MainActivity : AppCompatActivity() {
     private data class SavedApp(val pkg: String, val name: String)
     private data class SavedFolder(val uri: String, val name: String)
 
+    private lateinit var rootMainContainer: LinearLayout
     private lateinit var pillBluetooth: TextView
     private lateinit var pillWifi: TextView
     private lateinit var btnVehicleDs4: FrameLayout
@@ -120,6 +122,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var btnCancel: Button
     private lateinit var vehicleButtonController: VehicleButtonController
+
+    // Secciones desplegables
+    private lateinit var headerMusicSection: LinearLayout
+    private lateinit var contentMusicSection: LinearLayout
+    private lateinit var tvMusicSectionSummary: TextView
+    private lateinit var tvMusicArrow: TextView
+    private lateinit var headerCarConfigSection: LinearLayout
+    private lateinit var contentCarConfigSection: LinearLayout
+    private lateinit var tvCarConfigSummary: TextView
+    private lateinit var tvCarConfigArrow: TextView
+    private lateinit var headerBackupSection: LinearLayout
+    private lateinit var contentBackupSection: LinearLayout
+    private lateinit var tvBackupArrow: TextView
 
     // Mini reproductor local
     private lateinit var cardLocalPlayer: LinearLayout
@@ -156,6 +171,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnDelayCycle: Button
 
     // Actualizaciones, copia de seguridad y versión
+    private lateinit var cardAutoUpdate: LinearLayout
     private lateinit var tvUpdateStatus: TextView
     private lateinit var btnCheckUpdate: Button
     private lateinit var btnExportConfig: Button
@@ -164,6 +180,10 @@ class MainActivity : AppCompatActivity() {
 
     private var availableUpdate: UpdateInfo? = null
     private var pendingUpdateApkFile: File? = null
+    private var downloadedUpdateApk: File? = null
+    private var downloadedUpdateCode: Long = -1L
+    private var autoUpdateAttemptedCode: Long = -1L
+    private var lastUpdateCheckAtMs: Long = 0L
     private var updateJob: Job? = null
 
     private var flowJob: Job? = null
@@ -341,10 +361,11 @@ class MainActivity : AppCompatActivity() {
         registerWifiNetworkObserver()
         refreshHardwarePills()
         updateVehicleButtonsUi()
-        checkForAppUpdate(silent = true)
+        checkForAppUpdate(silent = true, autoInstall = true)
     }
 
     private fun bindViews() {
+        rootMainContainer = findViewById(R.id.rootMainContainer)
         pillBluetooth = findViewById(R.id.pillBluetooth)
         pillWifi = findViewById(R.id.pillWifi)
         btnVehicleDs4 = findViewById(R.id.btnVehicleDs4)
@@ -354,6 +375,18 @@ class MainActivity : AppCompatActivity() {
         tvActiveMusicSummary = findViewById(R.id.tvActiveMusicSummary)
         tvStatus = findViewById(R.id.tvStatus)
         btnCancel = findViewById(R.id.btnCancel)
+
+        headerMusicSection = findViewById(R.id.headerMusicSection)
+        contentMusicSection = findViewById(R.id.contentMusicSection)
+        tvMusicSectionSummary = findViewById(R.id.tvMusicSectionSummary)
+        tvMusicArrow = findViewById(R.id.tvMusicArrow)
+        headerCarConfigSection = findViewById(R.id.headerCarConfigSection)
+        contentCarConfigSection = findViewById(R.id.contentCarConfigSection)
+        tvCarConfigSummary = findViewById(R.id.tvCarConfigSummary)
+        tvCarConfigArrow = findViewById(R.id.tvCarConfigArrow)
+        headerBackupSection = findViewById(R.id.headerBackupSection)
+        contentBackupSection = findViewById(R.id.contentBackupSection)
+        tvBackupArrow = findViewById(R.id.tvBackupArrow)
 
         cardLocalPlayer = findViewById(R.id.cardLocalPlayer)
         tvPlayerFolder = findViewById(R.id.tvPlayerFolder)
@@ -386,6 +419,7 @@ class MainActivity : AppCompatActivity() {
         etWifiPass = findViewById(R.id.etWifiPass)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
 
+        cardAutoUpdate = findViewById(R.id.cardAutoUpdate)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         btnExportConfig = findViewById(R.id.btnExportConfig)
@@ -409,6 +443,13 @@ class MainActivity : AppCompatActivity() {
         detectConnectedVehiclesOnStart()
         refreshHardwarePills()
         updateVehicleButtonsUi()
+        val now = SystemClock.elapsedRealtime()
+        if (flowJob?.isActive != true &&
+            updateJob?.isActive != true &&
+            (now - lastUpdateCheckAtMs) > 10 * 60 * 1000L
+        ) {
+            checkForAppUpdate(silent = true, autoInstall = true)
+        }
     }
 
     override fun onPause() {
@@ -568,7 +609,7 @@ class MainActivity : AppCompatActivity() {
 
         val versionName = AppUpdater.getInstalledVersionName(this)
         val versionCode = AppUpdater.getInstalledVersionCode(this)
-        tvAppVersion.text = "AutoCoche v$versionName (build $versionCode)"
+        tvAppVersion.text = "AutoCoche v$versionName (build $versionCode) · Buscar actualización"
 
         val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
         applyMusicModeUi(mode)
@@ -591,7 +632,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindActiveVehicleFields() {
         val profile = vehicleProfileManager.getActiveProfile()
-        tvCarConfigTitle.text = "CONEXIÓN DEL COCHE · ${profile.id.displayName.uppercase()}"
+        tvCarConfigTitle.text = "🚗 CONEXIÓN DEL COCHE · ${profile.id.displayName.uppercase()}"
+        tvCarConfigSummary.text = when {
+            profile.isConfigured -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Wi-Fi: ${profile.wifiSsid}"
+            profile.hasBluetooth -> "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · Falta Wi-Fi"
+            profile.hasWifi -> "Wi-Fi: ${profile.wifiSsid} · Falta Bluetooth"
+            else -> "Sin configurar (toca para desplegar)"
+        }
         updateProfileTabsUi(profile.id)
 
         tvSelectedDevice.text = if (profile.btDeviceName.isNotBlank() && profile.btDeviceMac.isNotBlank()) {
@@ -781,13 +828,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateActiveMusicSummary() {
         val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
-        tvActiveMusicSummary.text = if (mode == MODE_FOLDER) {
+        val summary = if (mode == MODE_FOLDER) {
             val fName = prefs.getString(KEY_FOLDER_NAME, null)
             if (!fName.isNullOrBlank()) "📁 $fName" else "📁 Elige carpeta"
         } else {
             val aName = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
             "🎵 $aName"
         }
+        tvActiveMusicSummary.text = summary
+        if (::tvMusicSectionSummary.isInitialized) {
+            tvMusicSectionSummary.text = summary
+        }
+    }
+
+    private fun toggleSection(content: View, arrow: TextView, expand: Boolean? = null) {
+        val shouldExpand = expand ?: (content.visibility != View.VISIBLE)
+        if ((content.visibility == View.VISIBLE) == shouldExpand) return
+        try {
+            TransitionManager.beginDelayedTransition(rootMainContainer)
+        } catch (_: Exception) {
+        }
+        content.visibility = if (shouldExpand) View.VISIBLE else View.GONE
+        arrow.animate().rotation(if (shouldExpand) 90f else 0f).setDuration(180L).start()
     }
 
     private fun onVehicleButtonClicked(vehicle: VehicleId) {
@@ -817,6 +879,17 @@ class MainActivity : AppCompatActivity() {
     private fun setupListeners() {
         btnVehicleDs4.setOnClickListener { onVehicleButtonClicked(VehicleId.DS4) }
         btnVehicle3008.setOnClickListener { onVehicleButtonClicked(VehicleId.PEUGEOT_3008) }
+
+        // Desplegables de la pantalla principal
+        headerMusicSection.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
+        tvActiveMusicSummary.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
+        headerCarConfigSection.setOnClickListener { toggleSection(contentCarConfigSection, tvCarConfigArrow) }
+        headerBackupSection.setOnClickListener { toggleSection(contentBackupSection, tvBackupArrow) }
+        tvAppVersion.setOnClickListener {
+            if (updateJob?.isActive == true) return@setOnClickListener
+            cardAutoUpdate.visibility = View.VISIBLE
+            checkForAppUpdate(silent = false, autoInstall = true)
+        }
 
         btnProfileTabDs4.setOnClickListener { switchActiveVehicle(VehicleId.DS4, announceStatus = true) }
         btnProfileTab3008.setOnClickListener { switchActiveVehicle(VehicleId.PEUGEOT_3008, announceStatus = true) }
@@ -880,6 +953,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                     etWifiSsid.requestFocus()
+                    toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
                     return@ensurePermissionsAndRun
                 }
                 vehicleProfileManager.saveWifi(active, ssid, pass, sync = true)
@@ -910,6 +984,13 @@ class MainActivity : AppCompatActivity() {
                 val active = vehicleProfileManager.getActiveVehicle()
                 vehicleProfileManager.saveWifiSsid(active, s?.toString()?.trim() ?: "")
                 updateWifiSavedStatusUi()
+                val updatedProfile = vehicleProfileManager.getProfile(active)
+                tvCarConfigSummary.text = when {
+                    updatedProfile.isConfigured -> "BT: ${updatedProfile.btDeviceName.ifBlank { updatedProfile.btDeviceMac }} · Wi-Fi: ${updatedProfile.wifiSsid}"
+                    updatedProfile.hasBluetooth -> "BT: ${updatedProfile.btDeviceName.ifBlank { updatedProfile.btDeviceMac }} · Falta Wi-Fi"
+                    updatedProfile.hasWifi -> "Wi-Fi: ${updatedProfile.wifiSsid} · Falta Bluetooth"
+                    else -> "Sin configurar (toca para desplegar)"
+                }
                 evaluateWifiVehicleConnection(triggerAutoFlow = false)
                 refreshHardwarePills()
                 updateVehicleButtonsUi()
@@ -957,7 +1038,7 @@ class MainActivity : AppCompatActivity() {
             if (readyUpdate != null) {
                 downloadAndInstallUpdate(readyUpdate)
             } else {
-                checkForAppUpdate(silent = false)
+                checkForAppUpdate(silent = false, autoInstall = true)
             }
         }
 
@@ -979,10 +1060,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkForAppUpdate(silent: Boolean) {
+    private fun checkForAppUpdate(silent: Boolean, autoInstall: Boolean = true) {
         updateJob?.cancel()
+        lastUpdateCheckAtMs = SystemClock.elapsedRealtime()
         updateJob = lifecycleScope.launch {
             if (!silent) {
+                cardAutoUpdate.visibility = View.VISIBLE
                 btnCheckUpdate.isEnabled = false
                 tvUpdateStatus.text = "Comprobando si hay una versión nueva..."
                 tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
@@ -991,25 +1074,44 @@ class MainActivity : AppCompatActivity() {
             when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
                 is UpdateCheckResult.Available -> {
                     availableUpdate = res.info
+                    cardAutoUpdate.visibility = View.VISIBLE
                     val notesSuffix = if (res.info.notes.isNotBlank()) "\n${res.info.notes}" else ""
                     tvUpdateStatus.text = "✨ Nueva versión v${res.info.versionName} (build ${res.info.versionCode}) disponible.$notesSuffix"
                     tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_green))
-                    btnCheckUpdate.text = "Actualizar a v${res.info.versionName}"
+                    btnCheckUpdate.text = "Instalar v${res.info.versionName}"
                     btnCheckUpdate.backgroundTintList = ColorStateList.valueOf(
                         ContextCompat.getColor(this@MainActivity, R.color.accent_green)
                     )
                     btnCheckUpdate.setTextColor(android.graphics.Color.parseColor("#052E16"))
+                    btnCheckUpdate.isEnabled = true
+
+                    // Descarga e inicia la actualización automáticamente si no hay una conexión de coche en marcha
+                    if (autoInstall &&
+                        autoUpdateAttemptedCode != res.info.versionCode &&
+                        flowJob?.isActive != true
+                    ) {
+                        autoUpdateAttemptedCode = res.info.versionCode
+                        downloadAndInstallUpdate(res.info)
+                    }
+                    return@launch
                 }
                 is UpdateCheckResult.UpToDate -> {
                     availableUpdate = null
-                    if (!silent) {
+                    tvAppVersion.text = "AutoCoche v${res.currentVersionName} (build ${res.currentVersionCode}) · Al día ✓"
+                    if (silent) {
+                        cardAutoUpdate.visibility = View.GONE
+                    } else {
+                        cardAutoUpdate.visibility = View.VISIBLE
                         tvUpdateStatus.text = "✅ Tienes la última versión (v${res.currentVersionName}, build ${res.currentVersionCode})."
                         tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_green))
                     }
                     resetUpdateButtonStyle()
                 }
                 is UpdateCheckResult.Error -> {
-                    if (!silent) {
+                    if (silent) {
+                        cardAutoUpdate.visibility = View.GONE
+                    } else {
+                        cardAutoUpdate.visibility = View.VISIBLE
                         tvUpdateStatus.text = res.message
                         tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
                     }
@@ -1028,14 +1130,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadAndInstallUpdate(info: UpdateInfo) {
         updateJob?.cancel()
+        cardAutoUpdate.visibility = View.VISIBLE
+
+        val cachedApk = downloadedUpdateApk
+        if (downloadedUpdateCode == info.versionCode && cachedApk != null && cachedApk.exists()) {
+            flushEditableFieldsSync()
+            proceedToInstallVerifiedApk(cachedApk, info)
+            return
+        }
+
         updateJob = lifecycleScope.launch {
             btnCheckUpdate.isEnabled = false
-            tvUpdateStatus.text = "Descargando AutoCoche v${info.versionName}... 0%"
+            tvUpdateStatus.text = "⬇️ Actualización automática: descargando v${info.versionName}... 0%"
             tvUpdateStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_cyan))
 
             val download = AppUpdater.downloadAndVerifyApk(this@MainActivity, info) { pct ->
                 runOnUiThread {
-                    tvUpdateStatus.text = "Descargando AutoCoche v${info.versionName}... $pct%"
+                    tvUpdateStatus.text = "⬇️ Actualización automática: descargando v${info.versionName}... $pct%"
                 }
             }
 
@@ -1061,37 +1172,45 @@ class MainActivity : AppCompatActivity() {
                         return@launch
                     }
 
-                    if (!canInstallUnknownApps()) {
-                        pendingUpdateApkFile = download.apkFile
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Permiso para instalar actualizaciones")
-                            .setMessage(
-                                "Activa 'Permitir desde esta fuente' para AutoCoche y vuelve atrás: la actualización se abrirá sola."
-                            )
-                            .setPositiveButton("Abrir permiso") { _, _ ->
-                                try {
-                                    val intent = Intent(
-                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:$packageName")
-                                    )
-                                    unknownSourcesLauncher.launch(intent)
-                                } catch (_: Exception) {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "No se pudo abrir el ajuste de apps desconocidas.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            .setNegativeButton("Cancelar", null)
-                            .show()
-                        return@launch
-                    }
-
-                    launchApkInstaller(download.apkFile)
+                    downloadedUpdateApk = download.apkFile
+                    downloadedUpdateCode = info.versionCode
+                    proceedToInstallVerifiedApk(download.apkFile, info)
                 }
             }
         }
+    }
+
+    private fun proceedToInstallVerifiedApk(apkFile: File, info: UpdateInfo) {
+        if (!canInstallUnknownApps()) {
+            pendingUpdateApkFile = apkFile
+            tvUpdateStatus.text = "v${info.versionName} lista. Activa 'Permitir desde esta fuente' para instalar."
+            tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+            AlertDialog.Builder(this)
+                .setTitle("Permiso para actualización automática")
+                .setMessage(
+                    "Activa 'Permitir desde esta fuente' para AutoCoche y vuelve atrás: la versión v${info.versionName} se instalará automáticamente."
+                )
+                .setPositiveButton("Abrir permiso") { _, _ ->
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                        unknownSourcesLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this,
+                            "No se pudo abrir el ajuste de apps desconocidas.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                .setNegativeButton("Más tarde", null)
+                .show()
+            return
+        }
+
+        launchApkInstaller(apkFile)
     }
 
     private fun launchApkInstaller(apkFile: File) {
@@ -2145,6 +2264,7 @@ class MainActivity : AppCompatActivity() {
                 "No se detectaron redes Wi-Fi cercanas. Puedes escribir 'car-WiFi-...' a mano en la casilla."
             }
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
             etWifiSsid.requestFocus()
             return
         }

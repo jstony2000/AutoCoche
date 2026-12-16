@@ -49,7 +49,8 @@ jobs:
       - name: Generate version.json for In-App Updater
         id: meta
         run: |
-          VERSION_NAME=$(grep -m1 'versionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          BASE_VERSION=$(grep -m1 'val baseVersionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${BASE_VERSION}.${GITHUB_RUN_NUMBER}"
           VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
           TAG="v${VERSION_NAME}-b${VERSION_CODE}"
           COMMIT_MSG=$(git log -1 --pretty=%s)

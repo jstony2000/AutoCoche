@@ -13,10 +13,11 @@ android {
         // targetSdk 28 permite activar Wi-Fi y Bluetooth directamente en apps personales (APK)
         // y Android 15/16 permite instalar APK con targetSdk >= 24 sin necesidad de ADB.
         targetSdk = 28
-        // versionCode siempre estrictamente creciente en GitHub Actions para evitar conflictos al actualizar
+        // versionCode y versionName siempre crecientes en GitHub Actions
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 9
-        versionName = "1.9.0"
+        val baseVersionName = "1.10"
+        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 10
+        versionName = if (ciRunNumber != null) "$baseVersionName.$ciRunNumber" else "$baseVersionName.0"
     }
 
     signingConfigs {

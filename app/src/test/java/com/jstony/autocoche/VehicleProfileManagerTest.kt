@@ -2,6 +2,7 @@ package com.jstony.autocoche
 
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,32 +63,19 @@ class VehicleProfileManagerTest {
     }
 
     @Test
-    fun `backupManager exports and restores folders and profiles`() {
+    fun `matchByWifi and saved system status work per vehicle`() {
         val prefs = InMemorySharedPreferences()
         val manager = VehicleProfileManager(prefs)
-        val backup = BackupManager(prefs, manager)
 
         manager.saveBluetooth(VehicleId.DS4, "AA:BB:CC:DD:EE:01", "DS4-BT")
         manager.saveWifi(VehicleId.DS4, "car-WiFi-DS4", "12345678", sync = true)
-        prefs.edit()
-            .putString(BackupManager.KEY_MUSIC_MODE, "folder")
-            .putString(BackupManager.KEY_FOLDER_URI, "content://tree/music")
-            .putString(BackupManager.KEY_FOLDER_NAME, "MiMusica")
-            .putString(BackupManager.KEY_SAVED_FOLDERS_JSON, "[{\"uri\":\"content://tree/music\",\"name\":\"MiMusica\"}]")
-            .commit()
+        manager.markWifiSavedInSystem(VehicleId.DS4, "car-WiFi-DS4", "12345678")
 
-        val exported = backup.exportToJson().toString()
-
-        val restoredPrefs = InMemorySharedPreferences()
-        val restoredManager = VehicleProfileManager(restoredPrefs)
-        val restoredBackup = BackupManager(restoredPrefs, restoredManager)
-        restoredBackup.importFromJson(exported)
-
-        val ds4 = restoredManager.getProfile(VehicleId.DS4)
+        val ds4 = manager.getProfile(VehicleId.DS4)
         assertTrue(ds4.isConfigured)
-        assertEquals("car-WiFi-DS4", ds4.wifiSsid)
-        assertEquals("folder", restoredPrefs.getString(BackupManager.KEY_MUSIC_MODE, null))
-        assertEquals("content://tree/music", restoredPrefs.getString(BackupManager.KEY_FOLDER_URI, null))
-        assertEquals("MiMusica", restoredPrefs.getString(BackupManager.KEY_FOLDER_NAME, null))
+        assertEquals(VehicleId.DS4, manager.matchByWifi("CAR-WIFI-DS4"))
+        assertTrue(manager.isWifiSavedInSystem(VehicleId.DS4, "car-WiFi-DS4", "12345678"))
+        assertFalse(manager.isWifiSavedInSystem(VehicleId.DS4, "car-WiFi-DS4", "otra"))
+        assertNull(manager.matchByWifi("OtraRed"))
     }
 }

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <!-- Escudo heráldico Peugeot moderno: fondo negro con borde plateado -->
+    <path
+        android:fillColor="#090D16"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="3.2"
+        android:pathData="M24,16 L96,16 L96,60 C96,84 78,100 60,108 C42,100 24,84 24,60 Z" />
+
+    <!-- Borde interior sutil del escudo -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#64748B"
+        android:strokeWidth="1.2"
+        android:pathData="M29,21 L91,21 L91,59 C91,80 75,94 60,101.5 C45,94 29,80 29,59 Z" />
+
+    <!-- Tipografía geométrica superior PEUGEOT (trazos vectoriales nítidos) -->
+    <!-- P -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M34,35 L34,26 L38.5,26 C40,26 40.5,27 40.5,28.5 C40.5,30 40,31 38.5,31 L34,31" />
+    <!-- E -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M48.5,26 L43.5,26 L43.5,35 L48.5,35 M43.5,30.5 L47.5,30.5" />
+    <!-- U -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M51.5,26 L51.5,32.5 C51.5,34.2 52.8,35 54.5,35 C56.2,35 57.5,34.2 57.5,32.5 L57.5,26" />
+    <!-- G -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M66.2,27.5 C65.4,26.4 64.2,26 63,26 C61.2,26 60.2,27.4 60.2,30.5 C60.2,33.6 61.2,35 63.2,35 C65,35 66.2,34.1 66.2,32.2 L66.2,30.8 L63.5,30.8" />
+    <!-- E -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M74.2,26 L69.2,26 L69.2,35 L74.2,35 M69.2,30.5 L73.2,30.5" />
+    <!-- O -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M79.8,26 C77.8,26 76.8,27.6 76.8,30.5 C76.8,33.4 77.8,35 79.8,35 C81.8,35 82.8,33.4 82.8,30.5 C82.8,27.6 81.8,26 79.8,26 Z" />
+    <!-- T -->
+    <path android:strokeColor="#F8FAFC" android:strokeWidth="1.9" android:strokeLineCap="square"
+        android:pathData="M85,26 L90.6,26 M87.8,26 L87.8,35" />
+
+    <!-- Perfil estilizado de cabeza de león rugiente (escudo moderno Peugeot) -->
+    <!-- Melena principal exterior -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M68,42 L77,45 L83,52 L85,62 L81,73 L75,83 L66,91 L58,95 L54,88 L60,83 L63,76 L57,78 L51,83 L47,79 L53,72 L57,67 L49,68 L41,69 L38,65 L46,62 L51,59 L40,56 L36,52 L42,48 L47,46 L52,42 L60,40 Z" />
+
+    <!-- Rasgos interiores y contraste del rostro / melena -->
+    <path
+        android:fillColor="#090D16"
+        android:pathData="M56,47 L67,48 L74,54 L76,63 L72,72 L65,79 L60,84 L62,74 L67,67 L66,59 L60,54 L53,53 L47,55 L52,58 L46,61 L55,63 L50,67 L58,66 L61,69 L56,74 L63,71 L69,63 L68,54 L61,50 L54,50 Z" />
+
+    <!-- Ojo y mandíbula en perfil rugiente -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M43,51 L48,50 L49,52 L44,53 Z" />
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M41,60 L48,60 L45,64 L40,63 Z" />
+
+    <!-- Reflejos plateados de la melena -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M62,43 L74,48 L80,58 L77,70 L69,81" />
+    <path
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M67,46 L76,55 L74,67 L66,77" />
+</vector>

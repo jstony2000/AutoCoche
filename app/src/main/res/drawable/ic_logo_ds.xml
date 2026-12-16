@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <!-- Halo metálico sutil de fondo -->
+    <path
+        android:fillColor="#18E2E8F0"
+        android:pathData="M60,12 L100,35 L100,85 L60,108 L20,85 L20,35 Z" />
+
+    <!-- Monograma DS geométrico faceteado (faceta izquierda 'D' en plata clara) -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M24,30 L52,30 C64,30 70,38 70,48 L56,56 C56,48 52,43 44,43 L37,43 L37,77 L44,77 C52,77 56,72 56,64 L70,72 C70,82 64,90 52,90 L24,90 Z" />
+
+    <!-- Faceta interior brillante de la 'D' (efecto metal pulido) -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M24,30 L52,30 L44,43 L37,43 L37,60 L24,60 Z" />
+
+    <!-- Monograma 'S' angular entrelazado en plata/titanio -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M64,30 L96,30 L90,42 L72,42 C67,42 65,45 65,48 C65,52 68,54 74,55 L84,57 C94,59 98,65 98,74 C98,84 91,90 79,90 L56,90 L62,78 L78,78 C83,78 85,76 85,73 C85,69 82,67 76,66 L66,64 C56,62 52,56 52,47 C52,37 56,30 64,30 Z" />
+
+    <!-- Arista superior luminosa de la 'S' -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M64,30 L96,30 L90,42 L72,42 C67,42 65,45 65,48 L52,47 C52,37 56,30 64,30 Z" />
+
+    <!-- Línea diagonal metálica de unión DS -->
+    <path
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="1.5"
+        android:strokeAlpha="0.65"
+        android:pathData="M30,86 L90,34" />
+</vector>

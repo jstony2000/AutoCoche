@@ -1,0 +1,273 @@
+package com.jstony.autocoche
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiManager
+import android.net.wifi.WifiNetworkSuggestion
+import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+
+class CarConnectionManager(private val context: Context) {
+
+    companion object {
+        private val UUID_HFP: UUID = UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
+        private val UUID_A2DP_SINK: UUID = UUID.fromString("0000110b-0000-1000-8000-00805f9b34fb")
+    }
+
+    @Volatile
+    var currentCallbackWifiSsid: String? = null
+
+    @Volatile
+    var isWifiTransportConnected: Boolean = false
+
+    fun getBluetoothAdapter(): BluetoothAdapter? {
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return btManager?.adapter
+    }
+
+    fun getWifiManager(): WifiManager {
+        return context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    }
+
+    fun getConnectivityManager(): ConnectivityManager {
+        return context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+
+    fun isLocationEnabled(): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return try {
+            LocationManagerCompat.isLocationEnabled(lm)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun cleanSsid(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val unquoted = raw.trim().removePrefix("\"").removeSuffix("\"").trim()
+        if (unquoted.isBlank() ||
+            unquoted.equals("<unknown ssid>", ignoreCase = true) ||
+            unquoted.equals("0x", ignoreCase = true)
+        ) {
+            return null
+        }
+        return unquoted
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun getCurrentWifiSsid(wifiManager: WifiManager = getWifiManager()): String? {
+        if (!wifiManager.isWifiEnabled) return null
+        val fromCallback = if (isWifiTransportConnected) currentCallbackWifiSsid else null
+        val fromManager = try {
+            cleanSsid(wifiManager.connectionInfo?.ssid)
+        } catch (_: Exception) {
+            null
+        }
+        return fromCallback ?: fromManager
+    }
+
+    fun isConnectedToTargetWifi(wifiManager: WifiManager, targetSsid: String): Boolean {
+        if (!wifiManager.isWifiEnabled || targetSsid.isBlank()) return false
+        val current = getCurrentWifiSsid(wifiManager) ?: return false
+        return current.equals(targetSsid.trim(), ignoreCase = true)
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun isDeviceBluetoothConnected(btAdapter: BluetoothAdapter, targetMac: String): Boolean {
+        val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasBtPerm || !btAdapter.isEnabled || targetMac.isBlank()) return false
+
+        for (profile in listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)) {
+            val connected = checkProfileConnected(btAdapter, profile, targetMac)
+            if (connected) return true
+        }
+        return false
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun checkProfileConnected(
+        btAdapter: BluetoothAdapter,
+        profile: Int,
+        targetMac: String
+    ): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        val registered = try {
+            btAdapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(prof: Int, proxy: BluetoothProfile?) {
+                    val found = try {
+                        proxy?.connectedDevices?.any {
+                            it.address.equals(targetMac, ignoreCase = true)
+                        } == true
+                    } catch (_: Exception) {
+                        false
+                    } finally {
+                        if (proxy != null) {
+                            try {
+                                btAdapter.closeProfileProxy(prof, proxy)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    deferred.complete(found)
+                }
+
+                override fun onServiceDisconnected(prof: Int) {
+                    if (!deferred.isCompleted) deferred.complete(false)
+                }
+            }, profile)
+        } catch (_: Exception) {
+            false
+        }
+        if (!registered) return false
+        return withTimeoutOrNull(1200L) { deferred.await() } == true
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun triggerCarBluetoothConnection(
+        btAdapter: BluetoothAdapter,
+        device: BluetoothDevice,
+        scope: CoroutineScope
+    ): Boolean {
+        if (isDeviceBluetoothConnected(btAdapter, device.address)) {
+            return true
+        }
+
+        connectProfile(btAdapter, BluetoothProfile.HEADSET, device, scope)
+        connectProfile(btAdapter, BluetoothProfile.A2DP, device, scope)
+
+        withTimeoutOrNull(3500L) {
+            withContext(Dispatchers.IO) {
+                for (uuid in listOf(UUID_HFP, UUID_A2DP_SINK)) {
+                    var socket: BluetoothSocket? = null
+                    try {
+                        btAdapter.cancelDiscovery()
+                        socket = device.createInsecureRfcommSocketToServiceRecord(uuid)
+                        socket.connect()
+                        delay(300)
+                        break
+                    } catch (_: Exception) {
+                    } finally {
+                        try {
+                            socket?.close()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+        }
+
+        repeat(6) {
+            if (isDeviceBluetoothConnected(btAdapter, device.address)) return true
+            delay(400)
+        }
+        return false
+    }
+
+    private fun connectProfile(
+        btAdapter: BluetoothAdapter,
+        profile: Int,
+        device: BluetoothDevice,
+        scope: CoroutineScope
+    ) {
+        try {
+            btAdapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(prof: Int, proxy: BluetoothProfile?) {
+                    if (proxy != null) {
+                        try {
+                            val connectMethod = proxy.javaClass.getMethod(
+                                "connect",
+                                BluetoothDevice::class.java
+                            )
+                            connectMethod.isAccessible = true
+                            connectMethod.invoke(proxy, device)
+                        } catch (_: Exception) {
+                        } finally {
+                            scope.launch {
+                                delay(2500)
+                                try {
+                                    btAdapter.closeProfileProxy(prof, proxy)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    }
+                }
+
+                override fun onServiceDisconnected(prof: Int) {}
+            }, profile)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun registerWifiSuggestion(wifiManager: WifiManager, ssid: String, password: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val builder = WifiNetworkSuggestion.Builder()
+                .setSsid(ssid)
+                .setPriority(100)
+                .setIsAppInteractionRequired(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setIsInitialAutojoinEnabled(true)
+            }
+            if (password.isNotBlank()) {
+                builder.setWpa2Passphrase(password)
+            }
+            val suggestion = builder.build()
+            wifiManager.removeNetworkSuggestions(listOf(suggestion))
+            wifiManager.addNetworkSuggestions(listOf(suggestion))
+        } catch (_: Exception) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun tryLegacyWifiConnect(wifiManager: WifiManager, ssid: String, password: String) {
+        val quotedSsid = "\"$ssid\""
+        try {
+            val existing = wifiManager.configuredNetworks?.firstOrNull {
+                it.SSID == quotedSsid || it.SSID == ssid
+            }
+            val netId = if (existing != null) {
+                existing.networkId
+            } else {
+                val conf = WifiConfiguration().apply {
+                    SSID = quotedSsid
+                    if (password.isNotBlank()) {
+                        preSharedKey = "\"$password\""
+                    } else {
+                        allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
+                    }
+                }
+                wifiManager.addNetwork(conf)
+            }
+            if (netId != -1) {
+                wifiManager.disconnect()
+                wifiManager.enableNetwork(netId, true)
+                wifiManager.reconnect()
+            }
+        } catch (_: Exception) {
+        }
+    }
+}

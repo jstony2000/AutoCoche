@@ -86,16 +86,29 @@ class MusicPlayerService : Service() {
     private var currentFolderName: String = ""
     private var shuffleEnabled: Boolean = false
     private var consecutiveErrors: Int = 0
+    private var pausedByTransientFocus: Boolean = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> pausePlayback()
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pausePlayback()
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocus = false
+                pausePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (mediaPlayer?.isPlaying == true) {
+                    pausedByTransientFocus = true
+                    pausePlayback(fromTransientLoss = true)
+                }
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 mediaPlayer?.setVolume(0.25f, 0.25f)
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 mediaPlayer?.setVolume(1.0f, 1.0f)
+                if (pausedByTransientFocus) {
+                    pausedByTransientFocus = false
+                    resumePlayback()
+                }
             }
         }
     }
@@ -240,6 +253,7 @@ class MusicPlayerService : Service() {
 
     private fun playTrackAt(index: Int) {
         if (queue.isEmpty()) return
+        pausedByTransientFocus = false
         val safeIdx = ((index % queue.size) + queue.size) % queue.size
         currentIndex = safeIdx
         val track = queue[safeIdx]
@@ -271,10 +285,7 @@ class MusicPlayerService : Service() {
                     if (consecutiveErrors < queue.size.coerceAtMost(5)) {
                         playNext()
                     } else {
-                        _uiState.value = _uiState.value.copy(
-                            isPlaying = false,
-                            errorMessage = "No se pudieron reproducir los archivos de audio."
-                        )
+                        failAndStop("No se pudieron reproducir los archivos de audio.")
                     }
                     true
                 }
@@ -286,6 +297,8 @@ class MusicPlayerService : Service() {
             consecutiveErrors++
             if (consecutiveErrors < queue.size.coerceAtMost(5)) {
                 playNext()
+            } else {
+                failAndStop("No se pudieron reproducir los archivos de audio.")
             }
         }
     }
@@ -299,7 +312,10 @@ class MusicPlayerService : Service() {
         }
     }
 
-    private fun pausePlayback() {
+    private fun pausePlayback(fromTransientLoss: Boolean = false) {
+        if (!fromTransientLoss) {
+            pausedByTransientFocus = false
+        }
         val mp = mediaPlayer ?: return
         if (mp.isPlaying) {
             mp.pause()
@@ -355,11 +371,31 @@ class MusicPlayerService : Service() {
                 0
             }
         }
-        _uiState.value = _uiState.value.copy(
+        val track = queue.getOrNull(currentIndex)
+        if (track != null && _uiState.value.isActive) {
+            updateStateAndNotification(isPlaying = mediaPlayer?.isPlaying == true, track = track)
+        } else {
+            _uiState.value = _uiState.value.copy(
+                shuffle = shuffleEnabled,
+                currentIndex = currentIndex,
+                totalTracks = queue.size
+            )
+        }
+    }
+
+    private fun failAndStop(message: String) {
+        pausedByTransientFocus = false
+        releasePlayer()
+        audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+        _uiState.value = PlayerUiState(
+            isActive = false,
+            isPlaying = false,
+            folderName = currentFolderName,
             shuffle = shuffleEnabled,
-            currentIndex = currentIndex,
-            totalTracks = queue.size
+            errorMessage = message
         )
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun stopAndExit() {

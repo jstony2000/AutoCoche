@@ -1,0 +1,93 @@
+package com.jstony.autocoche
+
+import android.content.SharedPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VehicleProfileManagerTest {
+
+    private class InMemorySharedPreferences : SharedPreferences {
+        private val data = mutableMapOf<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? =
+            (data[key] as? String) ?: defValue
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            (data[key] as? MutableSet<String>) ?: defValues
+        override fun getInt(key: String?, defValue: Int): Int = (data[key] as? Int) ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = (data[key] as? Long) ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = (data[key] as? Float) ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = (data[key] as? Boolean) ?: defValue
+        override fun contains(key: String?): Boolean = data.containsKey(key)
+        override fun edit(): SharedPreferences.Editor = EditorImpl(data)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
+        private class EditorImpl(private val target: MutableMap<String, Any?>) : SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+            private var clearAll = false
+
+            override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+            override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values }
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+            override fun clear() = apply { clearAll = true }
+            override fun commit(): Boolean {
+                if (clearAll) target.clear()
+                pending.forEach { (k, v) -> if (v == null) target.remove(k) else target[k] = v }
+                return true
+            }
+            override fun apply() {
+                commit()
+            }
+        }
+    }
+
+    @Test
+    fun `matchByBluetooth prioritizes MAC and falls back to name`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+        manager.saveBluetooth(VehicleId.DS4, "AA:BB:CC:DD:EE:01", "CarLink-DS4")
+        manager.saveBluetooth(VehicleId.PEUGEOT_3008, "AA:BB:CC:DD:EE:02", "CarLink-3008")
+
+        assertEquals(VehicleId.PEUGEOT_3008, manager.matchByBluetooth("aa:bb:cc:dd:ee:02", "Otro"))
+        assertEquals(VehicleId.DS4, manager.matchByBluetooth("00:00:00:00:00:00", "carlink-ds4"))
+        assertNull(manager.matchByBluetooth("11:22:33:44:55:66", "Desconocido"))
+    }
+
+    @Test
+    fun `backupManager exports and restores folders and profiles`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+        val backup = BackupManager(prefs, manager)
+
+        manager.saveBluetooth(VehicleId.DS4, "AA:BB:CC:DD:EE:01", "DS4-BT")
+        manager.saveWifi(VehicleId.DS4, "car-WiFi-DS4", "12345678", sync = true)
+        prefs.edit()
+            .putString(BackupManager.KEY_MUSIC_MODE, "folder")
+            .putString(BackupManager.KEY_FOLDER_URI, "content://tree/music")
+            .putString(BackupManager.KEY_FOLDER_NAME, "MiMusica")
+            .putString(BackupManager.KEY_SAVED_FOLDERS_JSON, "[{\"uri\":\"content://tree/music\",\"name\":\"MiMusica\"}]")
+            .commit()
+
+        val exported = backup.exportToJson().toString()
+
+        val restoredPrefs = InMemorySharedPreferences()
+        val restoredManager = VehicleProfileManager(restoredPrefs)
+        val restoredBackup = BackupManager(restoredPrefs, restoredManager)
+        restoredBackup.importFromJson(exported)
+
+        val ds4 = restoredManager.getProfile(VehicleId.DS4)
+        assertTrue(ds4.isConfigured)
+        assertEquals("car-WiFi-DS4", ds4.wifiSsid)
+        assertEquals("folder", restoredPrefs.getString(BackupManager.KEY_MUSIC_MODE, null))
+        assertEquals("content://tree/music", restoredPrefs.getString(BackupManager.KEY_FOLDER_URI, null))
+        assertEquals("MiMusica", restoredPrefs.getString(BackupManager.KEY_FOLDER_NAME, null))
+    }
+}

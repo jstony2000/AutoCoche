@@ -26,20 +26,23 @@ android {
         require(fixedKeystore.exists()) {
             "Falta app/autocoche.keystore: es obligatorio para firmar todas las actualizaciones con la misma clave."
         }
+        val ksPassword = System.getenv("KEYSTORE_PASSWORD") ?: "autocoche123"
+        val ksAlias = System.getenv("KEY_ALIAS") ?: "autocoche"
+        val ksKeyPassword = System.getenv("KEY_PASSWORD") ?: "autocoche123"
         getByName("debug") {
             storeFile = fixedKeystore
-            storePassword = "autocoche123"
-            keyAlias = "autocoche"
-            keyPassword = "autocoche123"
+            storePassword = ksPassword
+            keyAlias = ksAlias
+            keyPassword = ksKeyPassword
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
         }
         create("release") {
             storeFile = fixedKeystore
-            storePassword = "autocoche123"
-            keyAlias = "autocoche"
-            keyPassword = "autocoche123"
+            storePassword = ksPassword
+            keyAlias = ksAlias
+            keyPassword = ksKeyPassword
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -79,4 +82,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

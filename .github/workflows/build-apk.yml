@@ -26,11 +26,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed APK
-        run: gradle assembleDebug
+      - name: Run Unit Tests
+        run: gradle test
+
+      - name: Build Signed Release APK
+        run: gradle assembleRelease
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk AutoCoche.apk
+        run: cp app/build/outputs/apk/release/app-release.apk AutoCoche.apk
 
       - name: Verify Fixed Signing Certificate (SHA-256)
         run: |

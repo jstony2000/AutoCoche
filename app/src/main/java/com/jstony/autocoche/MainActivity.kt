@@ -5,9 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,14 +13,12 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
-import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
-import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
@@ -49,22 +45,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.location.LocationManagerCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -97,8 +89,6 @@ class MainActivity : AppCompatActivity() {
         private const val DEFAULT_MUSIC_NAME = "Amazon Music"
         private const val REQ_PERMISSIONS = 1001
         private val DELAY_OPTIONS = intArrayOf(4, 6, 8, 12, 15)
-        private val UUID_HFP: UUID = UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
-        private val UUID_A2DP_SINK: UUID = UUID.fromString("0000110b-0000-1000-8000-00805f9b34fb")
 
         private val KNOWN_MUSIC_KEYWORDS = listOf(
             "music", "spotify", "amazon.mp3", "deezer", "tidal", "soundcloud",
@@ -119,6 +109,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnVehicle3008: FrameLayout
     private lateinit var tvVehicle3008State: TextView
     private lateinit var tvActiveMusicSummary: TextView
+    private lateinit var btnQuickPlayMusic: TextView
     private lateinit var tvStatus: TextView
     private lateinit var btnCancel: Button
     private lateinit var vehicleButtonController: VehicleButtonController
@@ -193,12 +184,6 @@ class MainActivity : AppCompatActivity() {
     private var flowJob: Job? = null
     private var pendingActionAfterPerms: (() -> Unit)? = null
 
-    @Volatile
-    private var currentCallbackWifiSsid: String? = null
-
-    @Volatile
-    private var isWifiTransportConnected: Boolean = false
-
     private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var pendingSaveWifiDeferred: CompletableDeferred<Boolean>? = null
@@ -221,6 +206,8 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
     private val vehicleProfileManager by lazy { VehicleProfileManager(prefs) }
+    private val carConnectionManager by lazy { CarConnectionManager(this) }
+    private val backupManager by lazy { BackupManager(prefs, vehicleProfileManager) }
 
     private val folderPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -366,6 +353,21 @@ class MainActivity : AppCompatActivity() {
         refreshHardwarePills()
         updateVehicleButtonsUi()
         checkForAppUpdate(silent = true, autoInstall = true)
+        handleAutoLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoLaunchIntent(intent)
+    }
+
+    private fun handleAutoLaunchIntent(intent: Intent?) {
+        val vehicleKey = intent?.getStringExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE) ?: return
+        intent.removeExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE)
+        val vehicle = VehicleId.fromKey(vehicleKey)
+        switchActiveVehicle(vehicle)
+        maybeAutoStartFlowForDetectedVehicle(vehicle, source = "Auto-BT")
     }
 
     private fun bindViews() {
@@ -377,6 +379,7 @@ class MainActivity : AppCompatActivity() {
         btnVehicle3008 = findViewById(R.id.btnVehicle3008)
         tvVehicle3008State = findViewById(R.id.tvVehicle3008State)
         tvActiveMusicSummary = findViewById(R.id.tvActiveMusicSummary)
+        btnQuickPlayMusic = findViewById(R.id.btnQuickPlayMusic)
         tvStatus = findViewById(R.id.tvStatus)
         btnCancel = findViewById(R.id.btnCancel)
 
@@ -504,7 +507,7 @@ class MainActivity : AppCompatActivity() {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onAvailable(network: Network) {
-                    isWifiTransportConnected = true
+                    carConnectionManager.isWifiTransportConnected = true
                     runOnUiThread {
                         evaluateWifiVehicleConnection(triggerAutoFlow = true)
                         refreshHardwarePills()
@@ -516,10 +519,10 @@ class MainActivity : AppCompatActivity() {
                     network: Network,
                     networkCapabilities: NetworkCapabilities
                 ) {
-                    isWifiTransportConnected =
+                    carConnectionManager.isWifiTransportConnected =
                         networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     val wifiInfo = networkCapabilities.transportInfo as? WifiInfo
-                    currentCallbackWifiSsid = cleanSsid(wifiInfo?.ssid)
+                    carConnectionManager.currentCallbackWifiSsid = cleanSsid(wifiInfo?.ssid)
                     runOnUiThread {
                         evaluateWifiVehicleConnection(triggerAutoFlow = true)
                         refreshHardwarePills()
@@ -528,8 +531,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onLost(network: Network) {
-                    isWifiTransportConnected = false
-                    currentCallbackWifiSsid = null
+                    carConnectionManager.isWifiTransportConnected = false
+                    carConnectionManager.currentCallbackWifiSsid = null
                     connectedWifiVehicle = null
                     runOnUiThread {
                         refreshHardwarePills()
@@ -540,7 +543,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    isWifiTransportConnected = true
+                    carConnectionManager.isWifiTransportConnected = true
                     runOnUiThread {
                         evaluateWifiVehicleConnection(triggerAutoFlow = true)
                         refreshHardwarePills()
@@ -552,11 +555,11 @@ class MainActivity : AppCompatActivity() {
                     network: Network,
                     networkCapabilities: NetworkCapabilities
                 ) {
-                    isWifiTransportConnected =
+                    carConnectionManager.isWifiTransportConnected =
                         networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val wifiInfo = networkCapabilities.transportInfo as? WifiInfo
-                        currentCallbackWifiSsid = cleanSsid(wifiInfo?.ssid)
+                        carConnectionManager.currentCallbackWifiSsid = cleanSsid(wifiInfo?.ssid)
                     }
                     runOnUiThread {
                         evaluateWifiVehicleConnection(triggerAutoFlow = true)
@@ -566,8 +569,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onLost(network: Network) {
-                    isWifiTransportConnected = false
-                    currentCallbackWifiSsid = null
+                    carConnectionManager.isWifiTransportConnected = false
+                    carConnectionManager.currentCallbackWifiSsid = null
                     connectedWifiVehicle = null
                     runOnUiThread {
                         refreshHardwarePills()
@@ -949,6 +952,7 @@ class MainActivity : AppCompatActivity() {
         // Desplegables de la pantalla principal
         headerMusicSection.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
         tvActiveMusicSummary.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
+        btnQuickPlayMusic.setOnClickListener { quickLaunchActiveMusic() }
         headerCarConfigSection.setOnClickListener { toggleSection(contentCarConfigSection, tvCarConfigArrow) }
         headerBackupSection.setOnClickListener { toggleSection(contentBackupSection, tvBackupArrow) }
         tvAppVersion.setOnClickListener {
@@ -1334,24 +1338,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun exportSettingsToUri(uri: Uri) {
         try {
-            val activeProfile = vehicleProfileManager.getActiveProfile()
-            val json = JSONObject().apply {
-                put("version", 2)
-                put("active_vehicle_id", activeProfile.id.key)
-                put("profiles", vehicleProfileManager.exportProfilesJson())
-                put(KEY_DEVICE_MAC, activeProfile.btDeviceMac)
-                put(KEY_DEVICE_NAME, activeProfile.btDeviceName)
-                put(KEY_WIFI_SSID, activeProfile.wifiSsid)
-                put(KEY_WIFI_PASS, activeProfile.wifiPass)
-                put(KEY_DELAY_SECONDS, prefs.getInt(KEY_DELAY_SECONDS, 8))
-                put(KEY_AUTO_PLAY, prefs.getBoolean(KEY_AUTO_PLAY, true))
-                put(KEY_PLAYLIST_URL, prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
-                put(KEY_MUSIC_MODE, prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP)
-                put(KEY_MUSIC_APP_PKG, prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG)
-                put(KEY_MUSIC_APP_NAME, prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME)
-                put(KEY_SAVED_APPS_JSON, prefs.getString(KEY_SAVED_APPS_JSON, "") ?: "")
-                put(KEY_SHUFFLE, prefs.getBoolean(KEY_SHUFFLE, false))
-            }
+            val json = backupManager.exportToJson()
             contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toString(2).toByteArray(Charsets.UTF_8))
             }
@@ -1367,35 +1354,7 @@ class MainActivity : AppCompatActivity() {
             val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
                 it.readText()
             } ?: throw IllegalStateException("Archivo vacío")
-            val json = JSONObject(content)
-            vehicleProfileManager.importProfilesJson(json)
-
-            val editor = prefs.edit()
-            if (json.has(KEY_DELAY_SECONDS)) {
-                editor.putInt(KEY_DELAY_SECONDS, json.optInt(KEY_DELAY_SECONDS, 8))
-            }
-            if (json.has(KEY_AUTO_PLAY)) {
-                editor.putBoolean(KEY_AUTO_PLAY, json.optBoolean(KEY_AUTO_PLAY, true))
-            }
-            if (json.has(KEY_PLAYLIST_URL)) {
-                editor.putString(KEY_PLAYLIST_URL, json.optString(KEY_PLAYLIST_URL, "").trim())
-            }
-            json.optString(KEY_MUSIC_MODE).takeIf { it == MODE_APP || it == MODE_FOLDER }?.let {
-                editor.putString(KEY_MUSIC_MODE, it)
-            }
-            json.optString(KEY_MUSIC_APP_PKG).takeIf { it.isNotBlank() }?.let {
-                editor.putString(KEY_MUSIC_APP_PKG, it)
-            }
-            json.optString(KEY_MUSIC_APP_NAME).takeIf { it.isNotBlank() }?.let {
-                editor.putString(KEY_MUSIC_APP_NAME, it)
-            }
-            json.optString(KEY_SAVED_APPS_JSON).takeIf { it.isNotBlank() }?.let {
-                editor.putString(KEY_SAVED_APPS_JSON, it)
-            }
-            if (json.has(KEY_SHUFFLE)) {
-                editor.putBoolean(KEY_SHUFFLE, json.optBoolean(KEY_SHUFFLE, false))
-            }
-            editor.commit()
+            backupManager.importFromJson(content)
             loadSavedSettings()
             evaluateWifiVehicleConnection(triggerAutoFlow = false)
             refreshHardwarePills()
@@ -1404,6 +1363,38 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Ajustes importados correctamente.", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Archivo no válido: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun quickLaunchActiveMusic() {
+        val musicMode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+        if (musicMode == MODE_FOLDER) {
+            val uri = prefs.getString(KEY_FOLDER_URI, null)
+            val name = prefs.getString(KEY_FOLDER_NAME, "Música local") ?: "Música local"
+            if (uri.isNullOrBlank()) {
+                Toast.makeText(this, "Elige primero una carpeta con música", Toast.LENGTH_SHORT).show()
+                folderPickerLauncher.launch(null)
+            } else {
+                startLocalFolderPlayback(uri, name)
+                tvStatus.text = "Reproduciendo carpeta: $name"
+            }
+        } else {
+            val pkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+            val appName = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
+            val playlistUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim() ?: ""
+            if (!validatePlaylistUrlField(showIfValid = true)) return
+            val launched = launchMusicApp(pkg, playlistUrl)
+            if (!launched) {
+                tvStatus.text = "No se encontró '$appName' instalada en el móvil."
+                return
+            }
+            tvStatus.text = "Abriendo $appName..."
+            if (prefs.getBoolean(KEY_AUTO_PLAY, true)) {
+                lifecycleScope.launch {
+                    delay(2000)
+                    sendMediaPlay()
+                }
+            }
         }
     }
 
@@ -1736,58 +1727,21 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== HARDWARE BT / WI-FI / PERMISOS ====================
 
-    private fun getBluetoothAdapter(): BluetoothAdapter? {
-        val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        return btManager?.adapter
-    }
+    private fun getBluetoothAdapter(): BluetoothAdapter? = carConnectionManager.getBluetoothAdapter()
 
-    private fun getWifiManager(): WifiManager {
-        return applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-    }
+    private fun getWifiManager(): WifiManager = carConnectionManager.getWifiManager()
 
-    private fun getConnectivityManager(): ConnectivityManager {
-        return applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    }
+    private fun getConnectivityManager(): ConnectivityManager = carConnectionManager.getConnectivityManager()
 
-    private fun isLocationEnabled(): Boolean {
-        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-        return try {
-            LocationManagerCompat.isLocationEnabled(lm)
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun isLocationEnabled(): Boolean = carConnectionManager.isLocationEnabled()
 
-    private fun cleanSsid(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val unquoted = raw.trim().removePrefix("\"").removeSuffix("\"").trim()
-        if (unquoted.isBlank() ||
-            unquoted.equals("<unknown ssid>", ignoreCase = true) ||
-            unquoted.equals("0x", ignoreCase = true)
-        ) {
-            return null
-        }
-        return unquoted
-    }
+    private fun cleanSsid(raw: String?): String? = carConnectionManager.cleanSsid(raw)
 
-    @SuppressLint("MissingPermission")
-    @Suppress("DEPRECATION")
-    private fun getCurrentWifiSsid(wifiManager: WifiManager): String? {
-        if (!wifiManager.isWifiEnabled) return null
-        val fromCallback = if (isWifiTransportConnected) currentCallbackWifiSsid else null
-        val fromManager = try {
-            cleanSsid(wifiManager.connectionInfo?.ssid)
-        } catch (_: Exception) {
-            null
-        }
-        return fromCallback ?: fromManager
-    }
+    private fun getCurrentWifiSsid(wifiManager: WifiManager): String? =
+        carConnectionManager.getCurrentWifiSsid(wifiManager)
 
-    private fun isConnectedToTargetWifi(wifiManager: WifiManager, targetSsid: String): Boolean {
-        if (!wifiManager.isWifiEnabled || targetSsid.isBlank()) return false
-        val current = getCurrentWifiSsid(wifiManager) ?: return false
-        return current.equals(targetSsid.trim(), ignoreCase = true)
-    }
+    private fun isConnectedToTargetWifi(wifiManager: WifiManager, targetSsid: String): Boolean =
+        carConnectionManager.isConnectedToTargetWifi(wifiManager, targetSsid)
 
     private fun getConfiguredWifiSsid(vehicle: VehicleId = vehicleProfileManager.getActiveVehicle()): String {
         return if (vehicle == vehicleProfileManager.getActiveVehicle() && ::etWifiSsid.isInitialized) {
@@ -2172,9 +2126,21 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                triggerCarBluetoothConnection(btAdapter, device)
+                val btConnected = carConnectionManager.triggerCarBluetoothConnection(
+                    btAdapter = btAdapter,
+                    device = device,
+                    scope = lifecycleScope
+                )
+                if (btConnected) {
+                    connectedBluetoothVehicle = vehicle
+                    updateVehicleButtonsUi()
+                }
 
-                tvStatus.text = "2/4 [${vehicle.displayName}] BT listo · Conectando a Wi-Fi '$wifiSsid'..."
+                tvStatus.text = if (btConnected) {
+                    "2/4 [${vehicle.displayName}] BT conectado ✓ · Conectando a Wi-Fi '$wifiSsid'..."
+                } else {
+                    "2/4 [${vehicle.displayName}] BT solicitado · Conectando a Wi-Fi '$wifiSsid'..."
+                }
                 val wifiConnected = ensureCarWifiConnected(vehicle, wifiManager, wifiSsid, wifiPass)
                 if (wifiConnected) {
                     connectedWifiVehicle = vehicle
@@ -2239,70 +2205,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private suspend fun triggerCarBluetoothConnection(
-        btAdapter: BluetoothAdapter,
-        device: BluetoothDevice
-    ) {
-        connectProfile(btAdapter, BluetoothProfile.HEADSET, device)
-        connectProfile(btAdapter, BluetoothProfile.A2DP, device)
+    private fun registerWifiSuggestion(wifiManager: WifiManager, ssid: String, password: String) =
+        carConnectionManager.registerWifiSuggestion(wifiManager, ssid, password)
 
-        withTimeoutOrNull(3500L) {
-            withContext(Dispatchers.IO) {
-                for (uuid in listOf(UUID_HFP, UUID_A2DP_SINK)) {
-                    var socket: BluetoothSocket? = null
-                    try {
-                        btAdapter.cancelDiscovery()
-                        socket = device.createInsecureRfcommSocketToServiceRecord(uuid)
-                        socket.connect()
-                        delay(300)
-                        break
-                    } catch (_: Exception) {
-                    } finally {
-                        try {
-                            socket?.close()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun connectProfile(
-        btAdapter: BluetoothAdapter,
-        profile: Int,
-        device: BluetoothDevice
-    ) {
-        try {
-            btAdapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
-                override fun onServiceConnected(prof: Int, proxy: BluetoothProfile?) {
-                    if (proxy != null) {
-                        try {
-                            val connectMethod = proxy.javaClass.getMethod(
-                                "connect",
-                                BluetoothDevice::class.java
-                            )
-                            connectMethod.isAccessible = true
-                            connectMethod.invoke(proxy, device)
-                        } catch (_: Exception) {
-                        } finally {
-                            lifecycleScope.launch {
-                                delay(2500)
-                                try {
-                                    btAdapter.closeProfileProxy(prof, proxy)
-                                } catch (_: Exception) {
-                                }
-                            }
-                        }
-                    }
-                }
-
-                override fun onServiceDisconnected(prof: Int) {}
-            }, profile)
-        } catch (_: Exception) {
-        }
-    }
+    private fun tryLegacyWifiConnect(wifiManager: WifiManager, ssid: String, password: String) =
+        carConnectionManager.tryLegacyWifiConnect(wifiManager, ssid, password)
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
@@ -2430,56 +2337,6 @@ class MainActivity : AppCompatActivity() {
             true
         } catch (_: Exception) {
             false
-        }
-    }
-
-    private fun registerWifiSuggestion(wifiManager: WifiManager, ssid: String, password: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        try {
-            val builder = WifiNetworkSuggestion.Builder()
-                .setSsid(ssid)
-                .setPriority(100)
-                .setIsAppInteractionRequired(false)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                builder.setIsInitialAutojoinEnabled(true)
-            }
-            if (password.isNotBlank()) {
-                builder.setWpa2Passphrase(password)
-            }
-            val suggestion = builder.build()
-            wifiManager.removeNetworkSuggestions(listOf(suggestion))
-            wifiManager.addNetworkSuggestions(listOf(suggestion))
-        } catch (_: Exception) {
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    @Suppress("DEPRECATION")
-    private fun tryLegacyWifiConnect(wifiManager: WifiManager, ssid: String, password: String) {
-        val quotedSsid = "\"$ssid\""
-        try {
-            val existing = wifiManager.configuredNetworks?.firstOrNull {
-                it.SSID == quotedSsid || it.SSID == ssid
-            }
-            val netId = if (existing != null) {
-                existing.networkId
-            } else {
-                val conf = WifiConfiguration().apply {
-                    SSID = quotedSsid
-                    if (password.isNotBlank()) {
-                        preSharedKey = "\"$password\""
-                    } else {
-                        allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
-                    }
-                }
-                wifiManager.addNetwork(conf)
-            }
-            if (netId != -1) {
-                wifiManager.disconnect()
-                wifiManager.enableNetwork(netId, true)
-                wifiManager.reconnect()
-            }
-        } catch (_: Exception) {
         }
     }
 

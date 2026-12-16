@@ -199,7 +199,11 @@ object AppUpdater {
 
             val installedSig = getInstalledSignatureSha256(pm, context.packageName)
             val apkSig = getApkSignatureSha256(pm, finalFile.absolutePath)
-            val signatureMatches = installedSig == null || apkSig == null || installedSig.equals(apkSig, ignoreCase = true)
+            val signatureMatches = if (installedSig == null) {
+                true
+            } else {
+                apkSig != null && installedSig.equals(apkSig, ignoreCase = true)
+            }
 
             UpdateDownloadResult.Ready(
                 apkFile = finalFile,

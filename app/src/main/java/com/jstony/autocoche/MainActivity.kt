@@ -37,6 +37,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,6 +112,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvActiveMusicSummary: TextView
     private lateinit var btnQuickPlayMusic: TextView
     private lateinit var tvStatus: TextView
+    private lateinit var progressConnection: ProgressBar
     private lateinit var btnCancel: Button
     private lateinit var vehicleButtonController: VehicleButtonController
 
@@ -131,11 +133,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardLocalPlayer: LinearLayout
     private lateinit var tvPlayerFolder: TextView
     private lateinit var tvPlayerTrack: TextView
-    private lateinit var btnPlayerPrev: Button
-    private lateinit var btnPlayerToggle: Button
-    private lateinit var btnPlayerNext: Button
-    private lateinit var btnPlayerShuffle: Button
-    private lateinit var btnPlayerStop: Button
+    private lateinit var btnPlayerPrev: MaterialButton
+    private lateinit var btnPlayerToggle: MaterialButton
+    private lateinit var btnPlayerNext: MaterialButton
+    private lateinit var btnPlayerShuffle: MaterialButton
+    private lateinit var btnPlayerStop: MaterialButton
 
     // Fuente de música
     private lateinit var containerQuickMusicSources: LinearLayout
@@ -381,6 +383,7 @@ class MainActivity : AppCompatActivity() {
         tvActiveMusicSummary = findViewById(R.id.tvActiveMusicSummary)
         btnQuickPlayMusic = findViewById(R.id.btnQuickPlayMusic)
         tvStatus = findViewById(R.id.tvStatus)
+        progressConnection = findViewById(R.id.progressConnection)
         btnCancel = findViewById(R.id.btnCancel)
 
         headerMusicSection = findViewById(R.id.headerMusicSection)
@@ -595,8 +598,10 @@ class MainActivity : AppCompatActivity() {
                         st.folderName
                     }
                     tvPlayerTrack.text = st.trackTitle
-                    btnPlayerToggle.text = if (st.isPlaying) "⏸" else "▶"
-                    btnPlayerShuffle.setTextColor(
+                    btnPlayerToggle.setIconResource(
+                        if (st.isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play
+                    )
+                    btnPlayerShuffle.iconTint = ColorStateList.valueOf(
                         ContextCompat.getColor(
                             this@MainActivity,
                             if (st.shuffle) R.color.accent_cyan else R.color.text_muted
@@ -2485,6 +2490,7 @@ class MainActivity : AppCompatActivity() {
         connectingVehicle = vehicle
         connectingLabel = badge
         tvStatus.text = status
+        progressConnection.visibility = View.VISIBLE
         btnCancel.visibility = View.VISIBLE
         updateVehicleButtonsUi()
     }
@@ -2493,6 +2499,7 @@ class MainActivity : AppCompatActivity() {
         connectingVehicle = null
         connectingLabel = null
         tvStatus.text = finalStatus
+        progressConnection.visibility = View.GONE
         btnCancel.visibility = View.GONE
         updateActiveMusicSummary()
         refreshHardwarePills()

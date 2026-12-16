@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_DELAY_SECONDS = "delay_seconds"
         private const val KEY_AUTO_PLAY = "auto_play"
         private const val KEY_AUTO_CONNECT_DETECTED = "auto_connect_detected"
+        private const val KEY_AUTO_CONNECT_ON_OPEN = "auto_connect_on_open"
         private const val KEY_PLAYLIST_URL = "playlist_url"
         private const val KEY_PLAYLIST_NAME = "playlist_name"
         private const val KEY_SAVED_PLAYLISTS_JSON = "saved_playlists_json"
@@ -174,6 +175,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvWifiPassError: TextView
     private lateinit var btnDelayCycle: Button
     private lateinit var switchAutoConnectDetected: SwitchCompat
+    private lateinit var switchAutoConnectOnOpen: SwitchCompat
 
     // Actualizaciones, copia de seguridad y versión
     private lateinit var cardAutoUpdate: LinearLayout
@@ -489,6 +491,7 @@ class MainActivity : AppCompatActivity() {
         tvWifiPassError = findViewById(R.id.tvWifiPassError)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
         switchAutoConnectDetected = findViewById(R.id.switchAutoConnectDetected)
+        switchAutoConnectOnOpen = findViewById(R.id.switchAutoConnectOnOpen)
 
         cardAutoUpdate = findViewById(R.id.cardAutoUpdate)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
@@ -516,6 +519,7 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         maybeAutoDetectCarWifi()
         detectConnectedVehiclesOnStart()
+        maybeAutoStartOnAppOpen()
         refreshHardwarePills()
         updateVehicleButtonsUi()
         val now = SystemClock.elapsedRealtime()
@@ -699,6 +703,7 @@ class MainActivity : AppCompatActivity() {
         val delaySec = prefs.getInt(KEY_DELAY_SECONDS, 8)
         btnDelayCycle.text = "$delaySec seg"
         switchAutoConnectDetected.isChecked = prefs.getBoolean(KEY_AUTO_CONNECT_DETECTED, true)
+        switchAutoConnectOnOpen.isChecked = prefs.getBoolean(KEY_AUTO_CONNECT_ON_OPEN, true)
         switchAutoPlay.isChecked = prefs.getBoolean(KEY_AUTO_PLAY, true)
         switchShuffle.isChecked = prefs.getBoolean(KEY_SHUFFLE, false)
         etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
@@ -1113,36 +1118,57 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun maybeAutoStartFlowForDetectedVehicle(vehicle: VehicleId, source: String) {
-        if (!prefs.getBoolean(KEY_AUTO_CONNECT_DETECTED, true)) return
-        if (flowJob?.isActive == true) return
+    private fun canAutoStartVehicleFlow(
+        vehicle: VehicleId,
+        respectManualSelectionCooldown: Boolean
+    ): Boolean {
+        if (flowJob?.isActive == true) return false
         val now = SystemClock.elapsedRealtime()
-        if (lastManualSelectionAtMs > 0L && (now - lastManualSelectionAtMs) < 30_000L &&
+        if (respectManualSelectionCooldown &&
+            lastManualSelectionAtMs > 0L &&
+            (now - lastManualSelectionAtMs) < 30_000L &&
             vehicleProfileManager.getActiveVehicle() != vehicle
         ) {
-            return
+            return false
         }
         if (lastCancelledVehicle == vehicle && (now - lastCancelledAtMs) < 120_000L) {
-            return
+            return false
         }
         if (lastFlowCompletedVehicle == vehicle && (now - lastFlowCompletedAtMs) < 90_000L) {
-            return
+            return false
         }
         if (lastAutoTriggeredVehicle == vehicle && (now - lastAutoTriggeredAtMs) < 20_000L) {
-            return
+            return false
         }
         val profile = vehicleProfileManager.getProfile(vehicle)
         if (!profile.isConfigured) {
             updateVehicleButtonsUi()
-            return
+            return false
         }
         if (requiredPermissions().isNotEmpty()) {
             updateVehicleButtonsUi()
-            return
+            return false
         }
+        return true
+    }
+
+    private fun maybeAutoStartFlowForDetectedVehicle(vehicle: VehicleId, source: String) {
+        if (!prefs.getBoolean(KEY_AUTO_CONNECT_DETECTED, true)) return
+        if (!canAutoStartVehicleFlow(vehicle, respectManualSelectionCooldown = true)) return
         lastAutoTriggeredVehicle = vehicle
-        lastAutoTriggeredAtMs = now
+        lastAutoTriggeredAtMs = SystemClock.elapsedRealtime()
         tvStatus.text = "🚗 ${vehicle.displayName} detectado ($source) · Conectando automáticamente..."
+        startFullCarSequence(vehicle)
+    }
+
+    private fun maybeAutoStartOnAppOpen() {
+        if (!prefs.getBoolean(KEY_AUTO_CONNECT_ON_OPEN, true)) return
+        val vehicle = vehicleProfileManager.getActiveVehicle()
+        if (connectedBluetoothVehicle == vehicle && connectedWifiVehicle == vehicle) return
+        if (!canAutoStartVehicleFlow(vehicle, respectManualSelectionCooldown = false)) return
+        lastAutoTriggeredVehicle = vehicle
+        lastAutoTriggeredAtMs = SystemClock.elapsedRealtime()
+        tvStatus.text = "🚗 Conectando automáticamente con ${vehicle.displayName} al abrir la app..."
         startFullCarSequence(vehicle)
     }
 
@@ -1394,6 +1420,10 @@ class MainActivity : AppCompatActivity() {
 
         switchAutoConnectDetected.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean(KEY_AUTO_CONNECT_DETECTED, isChecked).apply()
+        }
+
+        switchAutoConnectOnOpen.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(KEY_AUTO_CONNECT_ON_OPEN, isChecked).apply()
         }
 
         switchAutoPlay.setOnCheckedChangeListener { _, isChecked ->

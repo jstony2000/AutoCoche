@@ -34,7 +34,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             PackageManager.PERMISSION_GRANTED
         if (!hasBtPerm) return
 
-        val device: BluetoothDevice? = try {
+        val device: BluetoothDevice = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             } else {

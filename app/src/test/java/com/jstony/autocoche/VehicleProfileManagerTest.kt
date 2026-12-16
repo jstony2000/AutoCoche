@@ -78,4 +78,30 @@ class VehicleProfileManagerTest {
         assertFalse(manager.isWifiSavedInSystem(VehicleId.DS4, "car-WiFi-DS4", "otra"))
         assertNull(manager.matchByWifi("OtraRed"))
     }
+
+    @Test
+    fun `matchBestNearbyWifi selects matching vehicle and prefers strongest signal`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+        manager.saveWifi(VehicleId.DS4, "CAR-5e52", "66668888", sync = true)
+        manager.saveWifi(VehicleId.PEUGEOT_3008, "CAR-3008", "66668888", sync = true)
+
+        val only3008 = manager.matchBestNearbyWifi(
+            listOf("MiFibra-1234" to -40, "car-3008" to -62)
+        )
+        assertEquals(VehicleId.PEUGEOT_3008, only3008?.first)
+        assertEquals("car-3008", only3008?.second)
+
+        val bothStrongerDs4 = manager.matchBestNearbyWifi(
+            listOf("CAR-3008" to -78, "CAR-5e52" to -49, "Casa" to -35)
+        )
+        assertEquals(VehicleId.DS4, bothStrongerDs4?.first)
+        assertEquals("CAR-5e52", bothStrongerDs4?.second)
+
+        val none = manager.matchBestNearbyWifi(
+            listOf("Casa" to -35, "Vecino" to -70)
+        )
+        assertNull(none)
+        assertTrue(manager.hasAnyConfiguredIdentifier())
+    }
 }

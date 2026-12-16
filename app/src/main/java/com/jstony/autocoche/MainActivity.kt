@@ -207,6 +207,13 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var connectedWifiVehicle: VehicleId? = null
 
+    @Volatile
+    private var nearbyDetectedVehicle: VehicleId? = null
+
+    private var nearbyDetectionSource: String? = null
+    private var nearbyScanJob: Job? = null
+    private var lastManualSelectionAtMs: Long = 0L
+
     private var connectingVehicle: VehicleId? = null
     private var connectingLabel: String? = null
     private var lastAutoTriggeredVehicle: VehicleId? = null
@@ -322,17 +329,50 @@ class MainActivity : AppCompatActivity() {
                         handleBluetoothAclDisconnected(device)
                     }
                 }
+                BluetoothDevice.ACTION_FOUND -> {
+                    val device = extractBluetoothDevice(intent)
+                    handleBluetoothNearbyFound(device)
+                }
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
                         connectedBluetoothVehicle = null
+                        if (nearbyDetectionSource?.startsWith("Bluetooth") == true) {
+                            nearbyDetectedVehicle = null
+                            nearbyDetectionSource = null
+                        }
+                    } else if (btState == BluetoothAdapter.STATE_ON) {
+                        detectConnectedVehiclesOnStart()
+                        startNearbyVehicleDetection(forceScan = true)
                     }
                 }
-                WifiManager.WIFI_STATE_CHANGED_ACTION,
-                @Suppress("DEPRECATION") WifiManager.NETWORK_STATE_CHANGED_ACTION,
+                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> {
+                    evaluateNearbyWifiVehicles()
+                }
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    val wifiState = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+                    if (wifiState == WifiManager.WIFI_STATE_DISABLED) {
+                        connectedWifiVehicle = null
+                        if (nearbyDetectionSource?.startsWith("Wi-Fi") == true) {
+                            nearbyDetectedVehicle = null
+                            nearbyDetectionSource = null
+                        }
+                    } else if (wifiState == WifiManager.WIFI_STATE_ENABLED) {
+                        evaluateWifiVehicleConnection(triggerAutoFlow = true)
+                        startNearbyVehicleDetection(forceScan = true)
+                    } else {
+                        evaluateWifiVehicleConnection(triggerAutoFlow = true)
+                    }
+                }
+                @Suppress("DEPRECATION") WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                    evaluateWifiVehicleConnection(triggerAutoFlow = true)
+                }
                 LocationManager.PROVIDERS_CHANGED_ACTION,
                 LocationManager.MODE_CHANGED_ACTION -> {
                     evaluateWifiVehicleConnection(triggerAutoFlow = true)
+                    if (isLocationEnabled()) {
+                        startNearbyVehicleDetection(forceScan = true)
+                    }
                 }
             }
             refreshHardwarePills()
@@ -458,7 +498,9 @@ class MainActivity : AppCompatActivity() {
             addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothDevice.ACTION_FOUND)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             @Suppress("DEPRECATION")
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
@@ -485,6 +527,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        nearbyScanJob?.cancel()
+        nearbyScanJob = null
+        stopBluetoothDiscoverySafely()
         try {
             unregisterReceiver(stateReceiver)
         } catch (_: Exception) {
@@ -773,7 +818,8 @@ class MainActivity : AppCompatActivity() {
             activeVehicle = vehicleProfileManager.getActiveVehicle(),
             connectedVehicle = getConnectedVehicle(),
             connectingVehicle = connectingVehicle,
-            connectingLabel = connectingLabel
+            connectingLabel = connectingLabel,
+            detectedNearbyVehicle = nearbyDetectedVehicle
         )
     }
 
@@ -797,9 +843,23 @@ class MainActivity : AppCompatActivity() {
         val name = try { device.name } catch (_: SecurityException) { null }
         val matched = vehicleProfileManager.matchByBluetooth(mac, name) ?: return
         connectedBluetoothVehicle = matched
+        nearbyDetectedVehicle = matched
+        nearbyDetectionSource = "Bluetooth (${name ?: mac ?: matched.shortLabel})"
+        stopBluetoothDiscoverySafely()
         switchActiveVehicle(matched)
         tvStatus.text = "Detectado ${matched.displayName} por Bluetooth ✓"
         maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleBluetoothNearbyFound(device: BluetoothDevice?) {
+        if (device == null) return
+        val mac = try { device.address } catch (_: SecurityException) { null }
+        val name = try { device.name } catch (_: SecurityException) { null }
+        val matched = vehicleProfileManager.matchByBluetooth(mac, name) ?: return
+        val label = name?.takeIf { it.isNotBlank() } ?: mac ?: matched.shortLabel
+        stopBluetoothDiscoverySafely()
+        onNearbyVehicleDetected(matched, "Bluetooth ($label)")
     }
 
     @SuppressLint("MissingPermission")
@@ -823,6 +883,9 @@ class MainActivity : AppCompatActivity() {
 
         if (matched != null) {
             val changedToMatched = previous != matched
+            nearbyDetectedVehicle = matched
+            nearbyDetectionSource = "Wi-Fi ($currentSsid)"
+            stopBluetoothDiscoverySafely()
             if (vehicleProfileManager.getActiveVehicle() != matched) {
                 switchActiveVehicle(matched)
             }
@@ -836,14 +899,146 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun evaluateNearbyWifiVehicles(): Boolean {
+        val wifiManager = getWifiManager()
+        if (!wifiManager.isWifiEnabled) return false
+        val hasLocPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasLocPerm) return false
+
+        val visible = try {
+            wifiManager.scanResults
+                .mapNotNull { sr ->
+                    val ssid = sr.SSID?.trim().orEmpty()
+                    if (ssid.isBlank()) null else ssid to sr.level
+                }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val best = vehicleProfileManager.matchBestNearbyWifi(visible) ?: return false
+        onNearbyVehicleDetected(best.first, "Wi-Fi (${best.second})")
+        return true
+    }
+
+    private fun onNearbyVehicleDetected(vehicle: VehicleId, sourceLabel: String) {
+        val alreadyConnected = getConnectedVehicle()
+        if (alreadyConnected != null && alreadyConnected != vehicle) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (lastManualSelectionAtMs > 0L && (now - lastManualSelectionAtMs) < 30_000L &&
+            vehicleProfileManager.getActiveVehicle() != vehicle
+        ) {
+            return
+        }
+
+        val changed = nearbyDetectedVehicle != vehicle || vehicleProfileManager.getActiveVehicle() != vehicle
+        nearbyDetectedVehicle = vehicle
+        nearbyDetectionSource = sourceLabel
+
+        if (vehicleProfileManager.getActiveVehicle() != vehicle) {
+            switchActiveVehicle(vehicle)
+        } else {
+            refreshHardwarePills()
+            updateVehicleButtonsUi()
+        }
+
+        if (changed && flowJob?.isActive != true && alreadyConnected == null) {
+            tvStatus.text = "📡 Estás en ${vehicle.displayName} (detectado por $sourceLabel) · Seleccionado automáticamente."
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun startNearbyVehicleDetection(forceScan: Boolean) {
+        if (flowJob?.isActive == true) return
+        if (getConnectedVehicle() != null) return
+        if (!vehicleProfileManager.hasAnyConfiguredIdentifier()) return
+
+        val wifiManager = getWifiManager()
+        val wifiOn = try { wifiManager.isWifiEnabled } catch (_: Exception) { false }
+        val btAdapter = getBluetoothAdapter()
+        val btOn = try { btAdapter?.isEnabled == true } catch (_: SecurityException) { false }
+        if (!wifiOn && !btOn) return
+
+        // 1. Comprobación instantánea con resultados Wi-Fi ya disponibles en caché
+        val foundByCachedWifi = if (wifiOn) evaluateNearbyWifiVehicles() else false
+        if (foundByCachedWifi && !forceScan) return
+
+        nearbyScanJob?.cancel()
+        nearbyScanJob = lifecycleScope.launch {
+            try {
+                // 2. Refrescar escaneo de redes Wi-Fi cercanas (detecta el coche sin estar conectado aún)
+                if (wifiOn) {
+                    try {
+                        wifiManager.startScan()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                // 3. Escaneo breve de Bluetooth cercano si BT está activo y aún no hay coche detectado
+                val hasScanPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.BLUETOOTH_SCAN
+                    ) == PackageManager.PERMISSION_GRANTED
+                } else {
+                    ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                }
+
+                var startedDiscovery = false
+                if (btOn && btAdapter != null && hasScanPerm && getConnectedVehicle() == null && !foundByCachedWifi) {
+                    try {
+                        if (btAdapter.isDiscovering) btAdapter.cancelDiscovery()
+                        startedDiscovery = btAdapter.startDiscovery()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                delay(3000)
+                if (wifiOn && getConnectedVehicle() == null) {
+                    evaluateNearbyWifiVehicles()
+                }
+
+                if (startedDiscovery) {
+                    delay(7000)
+                    stopBluetoothDiscoverySafely()
+                }
+            } catch (_: CancellationException) {
+                stopBluetoothDiscoverySafely()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopBluetoothDiscoverySafely() {
+        try {
+            val btAdapter = getBluetoothAdapter() ?: return
+            val hasScanPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+            if (hasScanPerm && btAdapter.isDiscovering) {
+                btAdapter.cancelDiscovery()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun detectConnectedVehiclesOnStart() {
         evaluateWifiVehicleConnection(triggerAutoFlow = false)
 
-        val btAdapter = getBluetoothAdapter() ?: return
+        val btAdapter = getBluetoothAdapter()
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        if (!hasBtPerm || !btAdapter.isEnabled) {
+        if (btAdapter == null || !hasBtPerm || !btAdapter.isEnabled) {
             connectedBluetoothVehicle = null
+            if (getConnectedVehicle() == null) {
+                startNearbyVehicleDetection(forceScan = false)
+            }
             return
         }
 
@@ -858,11 +1053,17 @@ class MainActivity : AppCompatActivity() {
                                 val matched = vehicleProfileManager.matchByBluetooth(dev.address, dev.name)
                                 if (matched != null) {
                                     connectedBluetoothVehicle = matched
+                                    nearbyDetectedVehicle = matched
+                                    nearbyDetectionSource = "Bluetooth (${dev.name ?: dev.address})"
                                     runOnUiThread {
+                                        stopBluetoothDiscoverySafely()
                                         if (vehicleProfileManager.getActiveVehicle() != matched) {
                                             switchActiveVehicle(matched)
                                         } else {
                                             updateVehicleButtonsUi()
+                                        }
+                                        if (flowJob?.isActive != true) {
+                                            tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth · Seleccionado automáticamente."
                                         }
                                     }
                                     break
@@ -881,6 +1082,10 @@ class MainActivity : AppCompatActivity() {
                 }, profile)
             } catch (_: Exception) {
             }
+        }
+
+        if (getConnectedVehicle() == null) {
+            startNearbyVehicleDetection(forceScan = false)
         }
     }
 
@@ -1016,8 +1221,14 @@ class MainActivity : AppCompatActivity() {
             checkForAppUpdate(silent = false, autoInstall = true)
         }
 
-        btnProfileTabDs4.setOnClickListener { switchActiveVehicle(VehicleId.DS4, announceStatus = true) }
-        btnProfileTab3008.setOnClickListener { switchActiveVehicle(VehicleId.PEUGEOT_3008, announceStatus = true) }
+        btnProfileTabDs4.setOnClickListener {
+            lastManualSelectionAtMs = SystemClock.elapsedRealtime()
+            switchActiveVehicle(VehicleId.DS4, announceStatus = true)
+        }
+        btnProfileTab3008.setOnClickListener {
+            lastManualSelectionAtMs = SystemClock.elapsedRealtime()
+            switchActiveVehicle(VehicleId.PEUGEOT_3008, announceStatus = true)
+        }
 
         btnCancel.setOnClickListener {
             flowJob?.cancel()
@@ -2312,6 +2523,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        nearbyScanJob?.cancel()
+        nearbyScanJob = null
+        stopBluetoothDiscoverySafely()
         flowJob?.cancel()
         flowJob = lifecycleScope.launch {
             try {

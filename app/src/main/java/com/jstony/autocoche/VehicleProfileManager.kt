@@ -192,6 +192,42 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
             }?.id
     }
 
+    /**
+     * Dada una lista de redes Wi-Fi visibles (par SSID y nivel RSSI en dBm),
+     * devuelve el vehículo configurado cuya red Wi-Fi esté visible.
+     * Si ambos vehículos son visibles a la vez (ej. garaje), elige el de señal más fuerte.
+     */
+    fun matchBestNearbyWifi(visibleNetworks: List<Pair<String, Int>>): Pair<VehicleId, String>? {
+        if (visibleNetworks.isEmpty()) return null
+        val profiles = VehicleId.entries.map { getProfile(it) }.filter { it.wifiSsid.isNotBlank() }
+        if (profiles.isEmpty()) return null
+
+        var bestVehicle: VehicleId? = null
+        var bestSsid: String? = null
+        var bestLevel = Int.MIN_VALUE
+
+        for ((rawSsid, level) in visibleNetworks) {
+            val cleanSsid = rawSsid.trim()
+            if (cleanSsid.isBlank()) continue
+            val matched = profiles.firstOrNull {
+                it.wifiSsid.equals(cleanSsid, ignoreCase = true)
+            } ?: continue
+            if (bestVehicle == null || level > bestLevel) {
+                bestVehicle = matched.id
+                bestSsid = cleanSsid
+                bestLevel = level
+            }
+        }
+        return if (bestVehicle != null && bestSsid != null) bestVehicle to bestSsid else null
+    }
+
+    fun hasAnyConfiguredIdentifier(): Boolean {
+        return VehicleId.entries.any { id ->
+            val p = getProfile(id)
+            p.hasBluetooth || p.hasWifi
+        }
+    }
+
     fun exportProfilesJson(): JSONObject {
         val root = JSONObject()
         VehicleId.entries.forEach { vid ->

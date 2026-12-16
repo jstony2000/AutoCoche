@@ -72,6 +72,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_DELAY_SECONDS = "delay_seconds"
         private const val KEY_AUTO_PLAY = "auto_play"
         private const val KEY_PLAYLIST_URL = "playlist_url"
+        private const val KEY_PLAYLIST_NAME = "playlist_name"
+        private const val KEY_SAVED_PLAYLISTS_JSON = "saved_playlists_json"
 
         private const val KEY_MUSIC_MODE = "music_mode" // "app" | "folder"
         private const val KEY_MUSIC_APP_PKG = "music_app_pkg"
@@ -101,6 +103,7 @@ class MainActivity : AppCompatActivity() {
 
     private data class SavedApp(val pkg: String, val name: String)
     private data class SavedFolder(val uri: String, val name: String)
+    private data class SavedPlaylist(val name: String, val url: String, val appPkg: String)
 
     private lateinit var rootMainContainer: LinearLayout
     private lateinit var pillBluetooth: TextView
@@ -147,6 +150,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchAutoPlay: SwitchCompat
     private lateinit var etPlaylistUrl: EditText
     private lateinit var tvPlaylistUrlError: TextView
+    private lateinit var btnManagePlaylists: MaterialButton
     private lateinit var btnPickFolder: Button
     private lateinit var switchShuffle: SwitchCompat
     private lateinit var btnPlayFolderNow: Button
@@ -414,6 +418,7 @@ class MainActivity : AppCompatActivity() {
         switchAutoPlay = findViewById(R.id.switchAutoPlay)
         etPlaylistUrl = findViewById(R.id.etPlaylistUrl)
         tvPlaylistUrlError = findViewById(R.id.tvPlaylistUrlError)
+        btnManagePlaylists = findViewById(R.id.btnManagePlaylists)
         btnPickFolder = findViewById(R.id.btnPickFolder)
         switchShuffle = findViewById(R.id.switchShuffle)
         btnPlayFolderNow = findViewById(R.id.btnPlayFolderNow)
@@ -907,7 +912,13 @@ class MainActivity : AppCompatActivity() {
             if (!fName.isNullOrBlank()) "📁 $fName" else "📁 Elige carpeta"
         } else {
             val aName = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
-            "🎵 $aName"
+            val pName = prefs.getString(KEY_PLAYLIST_NAME, "")?.trim().orEmpty()
+            val pUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim().orEmpty()
+            if (pUrl.isNotBlank() && pName.isNotBlank()) {
+                "🎵 $aName · $pName"
+            } else {
+                "🎵 $aName"
+            }
         }
         tvActiveMusicSummary.text = summary
         if (::tvMusicSectionSummary.isInitialized) {
@@ -958,6 +969,22 @@ class MainActivity : AppCompatActivity() {
         headerMusicSection.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
         tvActiveMusicSummary.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
         btnQuickPlayMusic.setOnClickListener { quickLaunchActiveMusic() }
+        btnQuickPlayMusic.setOnLongClickListener {
+            val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+            if (mode == MODE_APP) {
+                val pkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+                val name = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
+                showPlaylistPickerForApp(pkg, name, launchAfterPick = true)
+                true
+            } else {
+                false
+            }
+        }
+        btnManagePlaylists.setOnClickListener {
+            val pkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+            val name = prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME
+            showPlaylistPickerForApp(pkg, name, launchAfterPick = false)
+        }
         headerCarConfigSection.setOnClickListener { toggleSection(contentCarConfigSection, tvCarConfigArrow) }
         headerBackupSection.setOnClickListener { toggleSection(contentBackupSection, tvBackupArrow) }
         tvAppVersion.setOnClickListener {
@@ -1105,8 +1132,14 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                prefs.edit().putString(KEY_PLAYLIST_URL, s?.toString()?.trim() ?: "").apply()
+                val url = s?.toString()?.trim() ?: ""
+                val matchedName = getSavedPlaylists().firstOrNull { it.url == url }?.name ?: ""
+                prefs.edit()
+                    .putString(KEY_PLAYLIST_URL, url)
+                    .putString(KEY_PLAYLIST_NAME, matchedName)
+                    .apply()
                 validatePlaylistUrlField(showIfValid = false)
+                updateActiveMusicSummary()
             }
         })
 
@@ -1450,7 +1483,196 @@ class MainActivity : AppCompatActivity() {
             .putString(KEY_MUSIC_APP_NAME, name)
             .apply()
         applyMusicModeUi(MODE_APP)
-        tvStatus.text = "Música seleccionada: 🎵 $name"
+        tvStatus.text = "Música seleccionada: 🎵 $name (toca de nuevo para elegir playlist)"
+    }
+
+    private fun getSavedPlaylists(): MutableList<SavedPlaylist> {
+        val list = mutableListOf<SavedPlaylist>()
+        val raw = prefs.getString(KEY_SAVED_PLAYLISTS_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val name = obj.optString("name").trim()
+                    val url = obj.optString("url").trim()
+                    val appPkg = obj.optString("appPkg").trim()
+                    if (name.isNotBlank() && url.isNotBlank()) {
+                        list.add(SavedPlaylist(name, url, appPkg))
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return list
+    }
+
+    private fun savePlaylistsList(playlists: List<SavedPlaylist>) {
+        val arr = JSONArray()
+        playlists.distinctBy { "${it.appPkg}|${it.url}" }.take(30).forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("name", p.name)
+                    .put("url", p.url)
+                    .put("appPkg", p.appPkg)
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_PLAYLISTS_JSON, arr.toString()).apply()
+    }
+
+    private fun applyPlaylistSelection(name: String, url: String, appName: String) {
+        prefs.edit()
+            .putString(KEY_PLAYLIST_URL, url)
+            .putString(KEY_PLAYLIST_NAME, name)
+            .apply()
+        etPlaylistUrl.setText(url)
+        validatePlaylistUrlField(showIfValid = false)
+        updateActiveMusicSummary()
+        tvStatus.text = if (url.isBlank()) {
+            "🎵 $appName · Se abrirá la app normal"
+        } else {
+            "🎶 Playlist activa para $appName: $name"
+        }
+    }
+
+    private fun showPlaylistPickerForApp(
+        appPkg: String,
+        appName: String,
+        launchAfterPick: Boolean
+    ) {
+        val allPlaylists = getSavedPlaylists()
+        val appPlaylists = allPlaylists.filter { it.appPkg.isBlank() || it.appPkg == appPkg }
+        val currentUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim().orEmpty()
+
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        val normalPrefix = if (currentUrl.isBlank()) "✓ " else ""
+        items.add("${normalPrefix}▶ Abrir $appName normal (sin playlist)")
+        actions.add {
+            applyPlaylistSelection("", "", appName)
+            if (launchAfterPick) quickLaunchActiveMusic()
+        }
+
+        appPlaylists.forEach { playlist ->
+            val mark = if (playlist.url == currentUrl) "✓ " else ""
+            items.add("${mark}🎶 ${playlist.name}")
+            actions.add {
+                applyPlaylistSelection(playlist.name, playlist.url, appName)
+                if (launchAfterPick) quickLaunchActiveMusic()
+            }
+        }
+
+        items.add("➕ Añadir / pegar nueva playlist...")
+        actions.add {
+            showAddPlaylistDialog(appPkg, appName, launchAfterPick)
+        }
+
+        if (appPlaylists.isNotEmpty()) {
+            items.add("🗑 Quitar una playlist guardada...")
+            actions.add {
+                showRemovePlaylistDialog(appPkg, appName, appPlaylists)
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Playlists de $appName")
+            .setItems(items.toTypedArray()) { _, which ->
+                actions[which].invoke()
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun showAddPlaylistDialog(
+        appPkg: String,
+        appName: String,
+        launchAfterSave: Boolean
+    ) {
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * density).toInt(), pad, 0)
+        }
+
+        val inputName = EditText(this).apply {
+            hint = "Nombre (ej: Rock coche, Viaje...)"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            setSingleLine(true)
+        }
+        val existingUrl = etPlaylistUrl.text?.toString()?.trim().orEmpty()
+        val inputUrl = EditText(this).apply {
+            hint = "Enlace (https://... o spotify:...)"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            setSingleLine(true)
+            if (existingUrl.isNotBlank() && getSavedPlaylists().none { it.url == existingUrl }) {
+                setText(existingUrl)
+            }
+        }
+        container.addView(inputName)
+        container.addView(inputUrl)
+
+        AlertDialog.Builder(this)
+            .setTitle("Nueva playlist para $appName")
+            .setView(container)
+            .setPositiveButton("Guardar") { _, _ ->
+                val rawUrl = inputUrl.text?.toString()?.trim().orEmpty()
+                if (rawUrl.isBlank()) {
+                    Toast.makeText(this, "Pega el enlace de la playlist o álbum.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val urlErr = FormValidator.validatePlaylistUrl(rawUrl)
+                if (urlErr != null) {
+                    Toast.makeText(this, urlErr, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val name = inputName.text?.toString()?.trim().orEmpty().ifBlank { "Playlist $appName" }
+                val list = getSavedPlaylists()
+                list.removeAll { it.appPkg == appPkg && it.url == rawUrl }
+                list.add(0, SavedPlaylist(name = name, url = rawUrl, appPkg = appPkg))
+                savePlaylistsList(list)
+                applyPlaylistSelection(name, rawUrl, appName)
+                if (launchAfterSave) quickLaunchActiveMusic()
+            }
+            .setNeutralButton("Abrir $appName") { _, _ ->
+                val launchIntent = packageManager.getLaunchIntentForPackage(appPkg)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    Toast.makeText(
+                        this,
+                        "Copia el enlace de compartir de tu playlist y pégalo aquí.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showRemovePlaylistDialog(
+        appPkg: String,
+        appName: String,
+        appPlaylists: List<SavedPlaylist>
+    ) {
+        val labels = appPlaylists.map { "🗑 ${it.name}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Quitar playlist de $appName")
+            .setItems(labels) { _, which ->
+                val target = appPlaylists[which]
+                val list = getSavedPlaylists()
+                list.removeAll { it.url == target.url && (it.appPkg == target.appPkg || it.appPkg == appPkg) }
+                savePlaylistsList(list)
+                if (prefs.getString(KEY_PLAYLIST_URL, "")?.trim() == target.url) {
+                    applyPlaylistSelection("", "", appName)
+                }
+                Toast.makeText(this, "Playlist '${target.name}' quitada.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun renderQuickMusicButtons() {
@@ -1470,7 +1692,11 @@ class MainActivity : AppCompatActivity() {
                 label = "🎵 ${app.name}",
                 isSelected = isSelected,
                 onClick = {
-                    selectAndSaveMusicApp(app.pkg, app.name)
+                    if (isSelected) {
+                        showPlaylistPickerForApp(app.pkg, app.name, launchAfterPick = false)
+                    } else {
+                        selectAndSaveMusicApp(app.pkg, app.name)
+                    }
                 },
                 onLongClick = if (canRemove) {
                     { confirmRemoveMusicApp(app) }

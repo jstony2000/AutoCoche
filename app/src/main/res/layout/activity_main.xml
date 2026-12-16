@@ -560,7 +560,7 @@
                     android:id="@+id/tvQuickMusicHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Toca una app o carpeta para elegirla al instante (mantén pulsado para quitar)"
+                    android:text="Toca una app o carpeta para elegirla · Toca de nuevo la app marcada (✓) para elegir playlist (mantén pulsado para quitar)"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
 
@@ -700,6 +700,26 @@
                         android:textColor="#F87171"
                         android:textSize="12sp"
                         android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnManagePlaylists"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:insetBottom="0dp"
+                        android:insetTop="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="16dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="10dp"
+                        android:text="🎶 Elegir / guardar playlist"
+                        android:textAllCaps="false"
+                        android:textColor="#38BDF8"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="#1E293B"
+                        app:cornerRadius="12dp" />
                 </LinearLayout>
 
                 <!-- OPCIONES MODO CARPETA LOCAL -->

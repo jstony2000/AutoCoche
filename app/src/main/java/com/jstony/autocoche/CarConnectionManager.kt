@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
@@ -71,6 +72,27 @@ class CarConnectionManager(private val context: Context) {
             return null
         }
         return unquoted
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun isWifiTransportActive(wifiManager: WifiManager = getWifiManager()): Boolean {
+        if (!wifiManager.isWifiEnabled) return false
+        if (isWifiTransportConnected) return true
+        return try {
+            val cm = getConnectivityManager()
+            val hasWifiNetwork = cm.allNetworks.any { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (hasWifiNetwork) {
+                true
+            } else {
+                val info = wifiManager.connectionInfo
+                info != null && info.networkId != -1
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @SuppressLint("MissingPermission")

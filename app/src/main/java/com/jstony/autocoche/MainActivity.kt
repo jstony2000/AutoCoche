@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -116,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnQuickPlayMusic: TextView
     private lateinit var tvStatus: TextView
     private lateinit var progressConnection: ProgressBar
+    private lateinit var btnEnableLocation: MaterialButton
     private lateinit var btnCancel: Button
     private lateinit var vehicleButtonController: VehicleButtonController
 
@@ -327,7 +329,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 WifiManager.WIFI_STATE_CHANGED_ACTION,
-                @Suppress("DEPRECATION") WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                @Suppress("DEPRECATION") WifiManager.NETWORK_STATE_CHANGED_ACTION,
+                LocationManager.PROVIDERS_CHANGED_ACTION,
+                LocationManager.MODE_CHANGED_ACTION -> {
                     evaluateWifiVehicleConnection(triggerAutoFlow = true)
                 }
             }
@@ -388,6 +392,7 @@ class MainActivity : AppCompatActivity() {
         btnQuickPlayMusic = findViewById(R.id.btnQuickPlayMusic)
         tvStatus = findViewById(R.id.tvStatus)
         progressConnection = findViewById(R.id.progressConnection)
+        btnEnableLocation = findViewById(R.id.btnEnableLocation)
         btnCancel = findViewById(R.id.btnCancel)
 
         headerMusicSection = findViewById(R.id.headerMusicSection)
@@ -456,6 +461,8 @@ class MainActivity : AppCompatActivity() {
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             @Suppress("DEPRECATION")
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+            addAction(LocationManager.MODE_CHANGED_ACTION)
         }
         ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         maybeAutoDetectCarWifi()
@@ -595,27 +602,34 @@ class MainActivity : AppCompatActivity() {
                 if (!st.errorMessage.isNullOrBlank()) {
                     tvStatus.text = st.errorMessage
                 }
-                if (st.isActive) {
-                    cardLocalPlayer.visibility = View.VISIBLE
-                    tvPlayerFolder.text = if (st.totalTracks > 0) {
-                        "${st.folderName} · ${st.currentIndex + 1} / ${st.totalTracks}"
-                    } else {
-                        st.folderName
-                    }
-                    tvPlayerTrack.text = st.trackTitle
-                    btnPlayerToggle.setIconResource(
-                        if (st.isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play
-                    )
-                    btnPlayerShuffle.iconTint = ColorStateList.valueOf(
-                        ContextCompat.getColor(
-                            this@MainActivity,
-                            if (st.shuffle) R.color.accent_cyan else R.color.text_muted
-                        )
-                    )
-                } else {
-                    cardLocalPlayer.visibility = View.GONE
-                }
+                updateLocalPlayerCardUi(st)
             }
+        }
+    }
+
+    private fun updateLocalPlayerCardUi(st: PlayerUiState = MusicPlayerService.uiState.value) {
+        if (!::cardLocalPlayer.isInitialized) return
+        val musicMode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+        val shouldShow = st.isActive && (st.isPlaying || musicMode == MODE_FOLDER)
+        if (shouldShow) {
+            cardLocalPlayer.visibility = View.VISIBLE
+            tvPlayerFolder.text = if (st.totalTracks > 0) {
+                "${st.folderName} · ${st.currentIndex + 1} / ${st.totalTracks}"
+            } else {
+                st.folderName
+            }
+            tvPlayerTrack.text = st.trackTitle
+            btnPlayerToggle.setIconResource(
+                if (st.isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play
+            )
+            btnPlayerShuffle.iconTint = ColorStateList.valueOf(
+                ContextCompat.getColor(
+                    this,
+                    if (st.shuffle) R.color.accent_cyan else R.color.text_muted
+                )
+            )
+        } else {
+            cardLocalPlayer.visibility = View.GONE
         }
     }
 
@@ -903,6 +917,7 @@ class MainActivity : AppCompatActivity() {
 
         renderQuickMusicButtons()
         updateActiveMusicSummary()
+        updateLocalPlayerCardUi()
     }
 
     private fun updateActiveMusicSummary() {
@@ -964,6 +979,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupListeners() {
         btnVehicleDs4.setOnClickListener { onVehicleButtonClicked(VehicleId.DS4) }
         btnVehicle3008.setOnClickListener { onVehicleButtonClicked(VehicleId.PEUGEOT_3008) }
+        btnEnableLocation.setOnClickListener { openLocationSettings() }
+        pillWifi.setOnClickListener {
+            if (!isLocationEnabled() && getWifiManager().isWifiEnabled) {
+                openLocationSettings()
+            } else {
+                openQuickWifiPanel()
+            }
+        }
 
         // Desplegables de la pantalla principal
         headerMusicSection.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
@@ -1938,6 +1961,7 @@ class MainActivity : AppCompatActivity() {
             .apply()
         renderQuickMusicButtons()
         updateActiveMusicSummary()
+        updateLocalPlayerCardUi()
     }
 
     private fun startLocalFolderPlayback(uriStr: String, folderName: String) {
@@ -2030,9 +2054,17 @@ class MainActivity : AppCompatActivity() {
 
         val configuredSsid = getConfiguredWifiSsid()
         val currentSsid = if (wifiOn) getCurrentWifiSsid(wifiManager) else null
+        val locationOn = isLocationEnabled()
+        val wifiTransportActive = if (wifiOn) carConnectionManager.isWifiTransportActive(wifiManager) else false
         val shortCurrent = currentSsid?.let {
             if (it.length > 16) it.take(15) + "…" else it
         }
+
+        val showLocationButton = wifiOn &&
+            currentSsid == null &&
+            !locationOn &&
+            (configuredSsid.isNotBlank() || wifiTransportActive)
+        btnEnableLocation.visibility = if (showLocationButton) View.VISIBLE else View.GONE
 
         when {
             !wifiOn -> {
@@ -2042,13 +2074,17 @@ class MainActivity : AppCompatActivity() {
             configuredSsid.isNotBlank() &&
                 currentSsid != null &&
                 currentSsid.equals(configuredSsid, ignoreCase = true) -> {
-                pillWifi.text = "Wi-Fi: $shortCurrent ✓"
+                pillWifi.text = "📶 $shortCurrent ✓"
                 pillWifi.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             }
             shortCurrent != null -> {
-                pillWifi.text = "Wi-Fi: $shortCurrent"
+                pillWifi.text = "📶 $shortCurrent"
                 val color = if (configuredSsid.isNotBlank()) R.color.accent_amber else R.color.accent_green
                 pillWifi.setTextColor(ContextCompat.getColor(this, color))
+            }
+            showLocationButton -> {
+                pillWifi.text = "📶 Ubicación OFF"
+                pillWifi.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
             }
             else -> {
                 pillWifi.text = "Wi-Fi: ON"
@@ -2380,14 +2416,20 @@ class MainActivity : AppCompatActivity() {
                 refreshHardwarePills()
 
                 if (!wifiConnected) {
-                    val extraHint = if (!isLocationEnabled()) {
-                        " (activa también Ubicación para que Android muestre el nombre de la red)"
-                    } else {
-                        ""
+                    val locationOn = isLocationEnabled()
+                    val wifiTransportActive = carConnectionManager.isWifiTransportActive(wifiManager)
+                    val finalMsg = when {
+                        !locationOn && wifiTransportActive -> {
+                            "📍 [${vehicle.displayName}] BT y Wi-Fi conectados, pero Ubicación está apagada y Android oculta el nombre '$wifiSsid'. Pulsa 'Activar Ubicación'."
+                        }
+                        !locationOn -> {
+                            "📍 [${vehicle.displayName}] Ubicación está apagada y Android no permite leer la Wi-Fi '$wifiSsid'. Actívala abajo y vuelve a tocar ${vehicle.shortLabel}."
+                        }
+                        else -> {
+                            "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'."
+                        }
                     }
-                    resetVehicleButtonsAfterFlow(
-                        "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'$extraHint."
-                    )
+                    resetVehicleButtonsAfterFlow(finalMsg)
                     return@launch
                 }
 
@@ -2506,7 +2548,9 @@ class MainActivity : AppCompatActivity() {
             )
 
         if (ssids.isEmpty()) {
-            val msg = if (!isLocationEnabled()) {
+            val locationOn = isLocationEnabled()
+            val msg = if (!locationOn) {
+                btnEnableLocation.visibility = View.VISIBLE
                 "Activa Ubicación para buscar redes Wi-Fi o escribe 'car-WiFi-...' a mano."
             } else {
                 "No se detectaron redes Wi-Fi cercanas. Puedes escribir 'car-WiFi-...' a mano en la casilla."
@@ -2624,9 +2668,30 @@ class MainActivity : AppCompatActivity() {
             delay(400)
         }
 
+        if (!isLocationEnabled() && carConnectionManager.isWifiTransportActive(wifiManager)) {
+            btnEnableLocation.visibility = View.VISIBLE
+            tvStatus.text = "2/4 📍 Wi-Fi conectada, pero Ubicación está apagada y Android oculta '$ssid'. Pulsa 'Activar Ubicación' para continuar."
+            var switchedToDifferentWifi = false
+            for (attempt in 0 until 40) {
+                if (isConnectedToTargetWifi(wifiManager, ssid)) {
+                    refreshHardwarePills()
+                    return true
+                }
+                if (isLocationEnabled() && getCurrentWifiSsid(wifiManager) != null) {
+                    switchedToDifferentWifi = true
+                    break
+                }
+                delay(400)
+            }
+            if (!switchedToDifferentWifi) {
+                return isConnectedToTargetWifi(wifiManager, ssid)
+            }
+        }
+
         val helperMsg = if (isLocationEnabled()) {
             "Toca '$ssid' en el panel Wi-Fi. AutoCoche continuará solo al conectar."
         } else {
+            btnEnableLocation.visibility = View.VISIBLE
             "Activa Ubicación y toca '$ssid' en el panel Wi-Fi para continuar."
         }
         tvStatus.text = "2/4 $helperMsg"
@@ -2643,6 +2708,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         return isConnectedToTargetWifi(wifiManager, ssid)
+    }
+
+    private fun openLocationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun openQuickWifiPanel() {

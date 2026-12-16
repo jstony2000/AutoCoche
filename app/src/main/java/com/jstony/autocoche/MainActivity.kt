@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_WIFI_SAVED_PASS = "wifi_saved_pass"
         private const val KEY_DELAY_SECONDS = "delay_seconds"
         private const val KEY_AUTO_PLAY = "auto_play"
+        private const val KEY_AUTO_CONNECT_DETECTED = "auto_connect_detected"
         private const val KEY_PLAYLIST_URL = "playlist_url"
         private const val KEY_PLAYLIST_NAME = "playlist_name"
         private const val KEY_SAVED_PLAYLISTS_JSON = "saved_playlists_json"
@@ -172,6 +173,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etWifiPass: EditText
     private lateinit var tvWifiPassError: TextView
     private lateinit var btnDelayCycle: Button
+    private lateinit var switchAutoConnectDetected: SwitchCompat
 
     // Actualizaciones, copia de seguridad y versión
     private lateinit var cardAutoUpdate: LinearLayout
@@ -218,6 +220,10 @@ class MainActivity : AppCompatActivity() {
     private var connectingLabel: String? = null
     private var lastAutoTriggeredVehicle: VehicleId? = null
     private var lastAutoTriggeredAtMs: Long = 0L
+    private var lastFlowCompletedVehicle: VehicleId? = null
+    private var lastFlowCompletedAtMs: Long = 0L
+    private var lastCancelledVehicle: VehicleId? = null
+    private var lastCancelledAtMs: Long = 0L
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
     private val vehicleProfileManager by lazy { VehicleProfileManager(prefs) }
@@ -482,6 +488,7 @@ class MainActivity : AppCompatActivity() {
         etWifiPass = findViewById(R.id.etWifiPass)
         tvWifiPassError = findViewById(R.id.tvWifiPassError)
         btnDelayCycle = findViewById(R.id.btnDelayCycle)
+        switchAutoConnectDetected = findViewById(R.id.switchAutoConnectDetected)
 
         cardAutoUpdate = findViewById(R.id.cardAutoUpdate)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
@@ -593,7 +600,11 @@ class MainActivity : AppCompatActivity() {
                 override fun onLost(network: Network) {
                     carConnectionManager.isWifiTransportConnected = false
                     carConnectionManager.currentCallbackWifiSsid = null
+                    val prevWifi = connectedWifiVehicle
                     connectedWifiVehicle = null
+                    if (prevWifi != null && connectedBluetoothVehicle == null && lastFlowCompletedVehicle == prevWifi) {
+                        lastFlowCompletedVehicle = null
+                    }
                     runOnUiThread {
                         refreshHardwarePills()
                         updateVehicleButtonsUi()
@@ -631,7 +642,11 @@ class MainActivity : AppCompatActivity() {
                 override fun onLost(network: Network) {
                     carConnectionManager.isWifiTransportConnected = false
                     carConnectionManager.currentCallbackWifiSsid = null
+                    val prevWifi = connectedWifiVehicle
                     connectedWifiVehicle = null
+                    if (prevWifi != null && connectedBluetoothVehicle == null && lastFlowCompletedVehicle == prevWifi) {
+                        lastFlowCompletedVehicle = null
+                    }
                     runOnUiThread {
                         refreshHardwarePills()
                         updateVehicleButtonsUi()
@@ -683,6 +698,7 @@ class MainActivity : AppCompatActivity() {
 
         val delaySec = prefs.getInt(KEY_DELAY_SECONDS, 8)
         btnDelayCycle.text = "$delaySec seg"
+        switchAutoConnectDetected.isChecked = prefs.getBoolean(KEY_AUTO_CONNECT_DETECTED, true)
         switchAutoPlay.isChecked = prefs.getBoolean(KEY_AUTO_PLAY, true)
         switchShuffle.isChecked = prefs.getBoolean(KEY_SHUFFLE, false)
         etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
@@ -870,6 +886,9 @@ class MainActivity : AppCompatActivity() {
         val matched = vehicleProfileManager.matchByBluetooth(mac, name)
         if (matched != null && connectedBluetoothVehicle == matched) {
             connectedBluetoothVehicle = null
+            if (lastFlowCompletedVehicle == matched) {
+                lastFlowCompletedVehicle = null
+            }
             tvStatus.text = "${matched.displayName} desconectado."
         }
     }
@@ -946,6 +965,10 @@ class MainActivity : AppCompatActivity() {
 
         if (changed && flowJob?.isActive != true && alreadyConnected == null) {
             tvStatus.text = "📡 Estás en ${vehicle.displayName} (detectado por $sourceLabel) · Seleccionado automáticamente."
+        }
+
+        if (flowJob?.isActive != true) {
+            maybeAutoStartFlowForDetectedVehicle(vehicle, source = sourceLabel)
         }
     }
 
@@ -1029,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun detectConnectedVehiclesOnStart() {
-        evaluateWifiVehicleConnection(triggerAutoFlow = false)
+        evaluateWifiVehicleConnection(triggerAutoFlow = true)
 
         val btAdapter = getBluetoothAdapter()
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -1064,6 +1087,7 @@ class MainActivity : AppCompatActivity() {
                                         }
                                         if (flowJob?.isActive != true) {
                                             tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth · Seleccionado automáticamente."
+                                            maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth")
                                         }
                                     }
                                     break
@@ -1090,9 +1114,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybeAutoStartFlowForDetectedVehicle(vehicle: VehicleId, source: String) {
+        if (!prefs.getBoolean(KEY_AUTO_CONNECT_DETECTED, true)) return
         if (flowJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
-        if (lastAutoTriggeredVehicle == vehicle && (now - lastAutoTriggeredAtMs) < 15_000L) {
+        if (lastManualSelectionAtMs > 0L && (now - lastManualSelectionAtMs) < 30_000L &&
+            vehicleProfileManager.getActiveVehicle() != vehicle
+        ) {
+            return
+        }
+        if (lastCancelledVehicle == vehicle && (now - lastCancelledAtMs) < 120_000L) {
+            return
+        }
+        if (lastFlowCompletedVehicle == vehicle && (now - lastFlowCompletedAtMs) < 90_000L) {
+            return
+        }
+        if (lastAutoTriggeredVehicle == vehicle && (now - lastAutoTriggeredAtMs) < 20_000L) {
             return
         }
         val profile = vehicleProfileManager.getProfile(vehicle)
@@ -1106,7 +1142,7 @@ class MainActivity : AppCompatActivity() {
         }
         lastAutoTriggeredVehicle = vehicle
         lastAutoTriggeredAtMs = now
-        tvStatus.text = "${vehicle.displayName} detectado ($source) · Iniciando conexión..."
+        tvStatus.text = "🚗 ${vehicle.displayName} detectado ($source) · Conectando automáticamente..."
         startFullCarSequence(vehicle)
     }
 
@@ -1231,6 +1267,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnCancel.setOnClickListener {
+            lastCancelledVehicle = connectingVehicle ?: vehicleProfileManager.getActiveVehicle()
+            lastCancelledAtMs = SystemClock.elapsedRealtime()
             flowJob?.cancel()
             resetVehicleButtonsAfterFlow("Secuencia cancelada.")
         }
@@ -1352,6 +1390,10 @@ class MainActivity : AppCompatActivity() {
             val next = DELAY_OPTIONS[(idx + 1) % DELAY_OPTIONS.size]
             prefs.edit().putInt(KEY_DELAY_SECONDS, next).apply()
             btnDelayCycle.text = "$next seg"
+        }
+
+        switchAutoConnectDetected.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(KEY_AUTO_CONNECT_DETECTED, isChecked).apply()
         }
 
         switchAutoPlay.setOnCheckedChangeListener { _, isChecked ->
@@ -1663,8 +1705,7 @@ class MainActivity : AppCompatActivity() {
             tvStatus.text = "Abriendo $appName..."
             if (prefs.getBoolean(KEY_AUTO_PLAY, true)) {
                 lifecycleScope.launch {
-                    delay(2000)
-                    sendMediaPlay()
+                    triggerAutoPlayRetries()
                 }
             }
         }
@@ -2673,6 +2714,8 @@ class MainActivity : AppCompatActivity() {
                     setRunningUi(vehicle, "📁 Sonando...", "4/4 [${vehicle.displayName}] Reproduciendo '$folderName'...")
                     startLocalFolderPlayback(folderUri, folderName)
                     delay(800)
+                    lastFlowCompletedVehicle = vehicle
+                    lastFlowCompletedAtMs = SystemClock.elapsedRealtime()
                     resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) · '$folderName'.")
                 } else {
                     setRunningUi(vehicle, "🎵 Abriendo...", "4/4 [${vehicle.displayName}] Iniciando $musicAppName...")
@@ -2683,15 +2726,11 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     if (autoPlay) {
-                        delay(2500)
-                        sendMediaPlay()
-                        delay(1400)
-                        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                        if (!audioManager.isMusicActive) {
-                            sendMediaPlay()
-                        }
+                        triggerAutoPlayRetries()
                     }
 
+                    lastFlowCompletedVehicle = vehicle
+                    lastFlowCompletedAtMs = SystemClock.elapsedRealtime()
                     resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) y $musicAppName.")
                 }
             } catch (_: CancellationException) {
@@ -2992,12 +3031,31 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    private suspend fun triggerAutoPlayRetries() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        delay(2200)
+        if (audioManager.isMusicActive) return
+        sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+
+        delay(1600)
+        if (audioManager.isMusicActive) return
+        sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+
+        delay(1800)
+        if (audioManager.isMusicActive) return
+        sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+    }
+
     private fun sendMediaPlay() {
+        sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+    }
+
+    private fun sendMediaKey(keyCode: Int) {
         try {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val now = SystemClock.uptimeMillis()
-            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0)
-            val up = KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0)
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0)
+            val up = KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0)
             audioManager.dispatchMediaKeyEvent(down)
             audioManager.dispatchMediaKeyEvent(up)
         } catch (_: Exception) {

@@ -2267,6 +2267,11 @@ class MainActivity : AppCompatActivity() {
         val currentSsid = if (wifiOn) getCurrentWifiSsid(wifiManager) else null
         val locationOn = isLocationEnabled()
         val wifiTransportActive = if (wifiOn) carConnectionManager.isWifiTransportActive(wifiManager) else false
+        val localCarWifiActive = if (wifiOn) carConnectionManager.isConnectedToLocalCarLikeWifi(wifiManager) else false
+        val carWifiConnectedWithoutSsid = wifiOn &&
+            currentSsid == null &&
+            !locationOn &&
+            localCarWifiActive
         val shortCurrent = currentSsid?.let {
             if (it.length > 16) it.take(15) + "…" else it
         }
@@ -2274,7 +2279,9 @@ class MainActivity : AppCompatActivity() {
         val showLocationButton = wifiOn &&
             currentSsid == null &&
             !locationOn &&
-            (configuredSsid.isNotBlank() || wifiTransportActive)
+            !carWifiConnectedWithoutSsid &&
+            configuredSsid.isNotBlank() &&
+            wifiTransportActive
         btnEnableLocation.visibility = if (showLocationButton) View.VISIBLE else View.GONE
 
         when {
@@ -2292,6 +2299,10 @@ class MainActivity : AppCompatActivity() {
                 pillWifi.text = "📶 $shortCurrent"
                 val color = if (configuredSsid.isNotBlank()) R.color.accent_amber else R.color.accent_green
                 pillWifi.setTextColor(ContextCompat.getColor(this, color))
+            }
+            carWifiConnectedWithoutSsid -> {
+                pillWifi.text = "📶 Wi-Fi coche ✓"
+                pillWifi.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             }
             showLocationButton -> {
                 pillWifi.text = "📶 Ubicación OFF"
@@ -2594,7 +2605,7 @@ class MainActivity : AppCompatActivity() {
                 // 3. Conectar Bluetooth del coche Y SIEMPRE conectar y verificar su red Wi-Fi concreta
                 setRunningUi(
                     vehicle = vehicle,
-                    badge = "2/4 Conectando",
+                    badge = "2/4 BT+WiFi",
                     status = "2/4 [${vehicle.displayName}] Conectando Bluetooth ($targetName) y Wi-Fi ($wifiSsid)..."
                 )
 
@@ -2622,7 +2633,12 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     "2/4 [${vehicle.displayName}] BT solicitado · Conectando a Wi-Fi '$wifiSsid'..."
                 }
-                val wifiConnected = ensureCarWifiConnected(vehicle, wifiManager, wifiSsid, wifiPass)
+                val wifiConnected = ensureCarWifiConnected(
+                    vehicle = vehicle,
+                    wifiManager = wifiManager,
+                    ssid = wifiSsid,
+                    password = wifiPass
+                )
                 if (wifiConnected) {
                     connectedWifiVehicle = vehicle
                     updateVehicleButtonsUi()
@@ -2631,29 +2647,23 @@ class MainActivity : AppCompatActivity() {
 
                 if (!wifiConnected) {
                     val locationOn = isLocationEnabled()
-                    val wifiTransportActive = carConnectionManager.isWifiTransportActive(wifiManager)
-                    val finalMsg = when {
-                        !locationOn && wifiTransportActive -> {
-                            "📍 [${vehicle.displayName}] BT y Wi-Fi conectados, pero Ubicación está apagada y Android oculta el nombre '$wifiSsid'. Pulsa 'Activar Ubicación'."
-                        }
-                        !locationOn -> {
-                            "📍 [${vehicle.displayName}] Ubicación está apagada y Android no permite leer la Wi-Fi '$wifiSsid'. Actívala abajo y vuelve a tocar ${vehicle.shortLabel}."
-                        }
-                        else -> {
-                            "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'."
-                        }
+                    val finalMsg = if (!locationOn) {
+                        "⚠️ [${vehicle.displayName}] No se detectó conexión a la Wi-Fi '$wifiSsid'. Conéctate a '$wifiSsid' en Wi-Fi o activa Ubicación."
+                    } else {
+                        "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'."
                     }
                     resetVehicleButtonsAfterFlow(finalMsg)
                     return@launch
                 }
 
                 // 4. Esperar a que el adaptador levante Android Auto
+                val verifiedSsidLabel = getCurrentWifiSsid(wifiManager) ?: "$wifiSsid*"
                 val targetLabel = if (musicMode == MODE_FOLDER) folderName else musicAppName
                 for (sec in delaySec downTo 1) {
                     setRunningUi(
                         vehicle = vehicle,
                         badge = "⏳ ${sec}s",
-                        status = "3/4 [${vehicle.displayName}] BT ($targetName) + Wi-Fi ($wifiSsid) ✓ · $targetLabel en ${sec}s..."
+                        status = "3/4 [${vehicle.displayName}] BT ($targetName) + Wi-Fi ($verifiedSsidLabel) ✓ · $targetLabel en ${sec}s..."
                     )
                     delay(1000)
                 }
@@ -2663,7 +2673,7 @@ class MainActivity : AppCompatActivity() {
                     setRunningUi(vehicle, "📁 Sonando...", "4/4 [${vehicle.displayName}] Reproduciendo '$folderName'...")
                     startLocalFolderPlayback(folderUri, folderName)
                     delay(800)
-                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($wifiSsid) · '$folderName'.")
+                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) · '$folderName'.")
                 } else {
                     setRunningUi(vehicle, "🎵 Abriendo...", "4/4 [${vehicle.displayName}] Iniciando $musicAppName...")
                     val launched = launchMusicApp(musicAppPkg, playlistUrl)
@@ -2682,7 +2692,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($wifiSsid) y $musicAppName.")
+                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) y $musicAppName.")
                 }
             } catch (_: CancellationException) {
                 resetVehicleButtonsAfterFlow("Secuencia cancelada.")
@@ -2829,6 +2839,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isCarWifiReady(
+        wifiManager: WifiManager,
+        targetSsid: String
+    ): Boolean {
+        if (isConnectedToTargetWifi(wifiManager, targetSsid)) {
+            return true
+        }
+        // Si Ubicación está apagada, Android devuelve <unknown ssid> aunque el móvil SÍ esté conectado
+        // a la Wi-Fi del adaptador del coche. Lo confirmamos si la red Wi-Fi activa es local sin internet
+        // validado (patrón de los adaptadores Android Auto inalámbricos como CAR-xxxx), evitando
+        // confundirla con la Wi-Fi de casa (que sí tiene internet validado).
+        if (!isLocationEnabled() && carConnectionManager.isConnectedToLocalCarLikeWifi(wifiManager)) {
+            return true
+        }
+        return false
+    }
+
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private suspend fun ensureCarWifiConnected(
@@ -2837,7 +2864,7 @@ class MainActivity : AppCompatActivity() {
         ssid: String,
         password: String
     ): Boolean {
-        if (isConnectedToTargetWifi(wifiManager, ssid)) {
+        if (isCarWifiReady(wifiManager, ssid)) {
             return true
         }
 
@@ -2857,7 +2884,7 @@ class MainActivity : AppCompatActivity() {
                 pendingSaveWifiDeferred = null
             }
             delay(500)
-            if (isConnectedToTargetWifi(wifiManager, ssid)) {
+            if (isCarWifiReady(wifiManager, ssid)) {
                 return true
             }
         }
@@ -2870,7 +2897,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         repeat(12) { attempt ->
-            if (isConnectedToTargetWifi(wifiManager, ssid)) {
+            if (isCarWifiReady(wifiManager, ssid)) {
                 return true
             }
             if (attempt == 5) {
@@ -2882,38 +2909,13 @@ class MainActivity : AppCompatActivity() {
             delay(400)
         }
 
-        if (!isLocationEnabled() && carConnectionManager.isWifiTransportActive(wifiManager)) {
-            btnEnableLocation.visibility = View.VISIBLE
-            tvStatus.text = "2/4 📍 Wi-Fi conectada, pero Ubicación está apagada y Android oculta '$ssid'. Pulsa 'Activar Ubicación' para continuar."
-            var switchedToDifferentWifi = false
-            for (attempt in 0 until 40) {
-                if (isConnectedToTargetWifi(wifiManager, ssid)) {
-                    refreshHardwarePills()
-                    return true
-                }
-                if (isLocationEnabled() && getCurrentWifiSsid(wifiManager) != null) {
-                    switchedToDifferentWifi = true
-                    break
-                }
-                delay(400)
-            }
-            if (!switchedToDifferentWifi) {
-                return isConnectedToTargetWifi(wifiManager, ssid)
-            }
-        }
-
-        val helperMsg = if (isLocationEnabled()) {
-            "Toca '$ssid' en el panel Wi-Fi. AutoCoche continuará solo al conectar."
-        } else {
-            btnEnableLocation.visibility = View.VISIBLE
-            "Activa Ubicación y toca '$ssid' en el panel Wi-Fi para continuar."
-        }
+        val helperMsg = "Toca '$ssid' en el panel Wi-Fi. AutoCoche continuará solo al conectar."
         tvStatus.text = "2/4 $helperMsg"
         Toast.makeText(this, helperMsg, Toast.LENGTH_LONG).show()
         openQuickWifiPanel()
 
         repeat(75) {
-            if (isConnectedToTargetWifi(wifiManager, ssid)) {
+            if (isCarWifiReady(wifiManager, ssid)) {
                 bringMainActivityToFront()
                 delay(300)
                 return true
@@ -2921,7 +2923,7 @@ class MainActivity : AppCompatActivity() {
             delay(400)
         }
 
-        return isConnectedToTargetWifi(wifiManager, ssid)
+        return isCarWifiReady(wifiManager, ssid)
     }
 
     private fun openLocationSettings() {

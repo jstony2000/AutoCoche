@@ -95,6 +95,32 @@ class CarConnectionManager(private val context: Context) {
         }
     }
 
+    /**
+     * Detecta si el teléfono está conectado a una red Wi-Fi local sin acceso a internet
+     * (patrón característico de los adaptadores inalámbricos de Android Auto / CarPlay
+     * como CAR-xxxx, donde Android mantiene los datos móviles 5G/4G para internet).
+     * Funciona incluso con la Ubicación (GPS) apagada.
+     */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun isConnectedToLocalCarLikeWifi(wifiManager: WifiManager = getWifiManager()): Boolean {
+        if (!wifiManager.isWifiEnabled) return false
+        return try {
+            val cm = getConnectivityManager()
+            val wifiNetworks = cm.allNetworks.mapNotNull { network ->
+                val caps = cm.getNetworkCapabilities(network)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) caps else null
+            }
+            if (wifiNetworks.isEmpty()) return false
+            wifiNetworks.any { caps ->
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun getCurrentWifiSsid(wifiManager: WifiManager = getWifiManager()): String? {

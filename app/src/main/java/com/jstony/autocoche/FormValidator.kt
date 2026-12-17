@@ -42,6 +42,13 @@ object FormValidator {
     fun validatePlaylistUrl(rawUrl: String): String? {
         val url = rawUrl.trim()
         if (url.isEmpty()) return null
+        if (url.startsWith(PlaylistShareParser.SEARCH_PREFIX, ignoreCase = true)) {
+            return if (PlaylistShareParser.isSearchTarget(url)) {
+                null
+            } else {
+                "Escribe el nombre de la playlist después de search:."
+            }
+        }
         if (url.any { it.isWhitespace() }) {
             return "El enlace no puede contener espacios."
         }

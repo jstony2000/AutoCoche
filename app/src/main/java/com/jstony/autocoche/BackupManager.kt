@@ -17,6 +17,7 @@ class BackupManager(
         const val KEY_PLAYLIST_URL = "playlist_url"
         const val KEY_PLAYLIST_NAME = "playlist_name"
         const val KEY_SAVED_PLAYLISTS_JSON = "saved_playlists_json"
+        const val KEY_APP_ACTIVE_PLAYLISTS_JSON = "active_playlists_by_app_json"
         const val KEY_MUSIC_MODE = "music_mode"
         const val KEY_MUSIC_APP_PKG = "music_app_pkg"
         const val KEY_MUSIC_APP_NAME = "music_app_name"
@@ -47,6 +48,7 @@ class BackupManager(
             put(KEY_PLAYLIST_URL, prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
             put(KEY_PLAYLIST_NAME, prefs.getString(KEY_PLAYLIST_NAME, "") ?: "")
             put(KEY_SAVED_PLAYLISTS_JSON, prefs.getString(KEY_SAVED_PLAYLISTS_JSON, "") ?: "")
+            put(KEY_APP_ACTIVE_PLAYLISTS_JSON, prefs.getString(KEY_APP_ACTIVE_PLAYLISTS_JSON, "") ?: "")
             put(KEY_MUSIC_MODE, prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP)
             put(KEY_MUSIC_APP_PKG, prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG)
             put(KEY_MUSIC_APP_NAME, prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME) ?: DEFAULT_MUSIC_NAME)
@@ -77,6 +79,9 @@ class BackupManager(
         }
         json.optString(KEY_SAVED_PLAYLISTS_JSON).takeIf { it.isNotBlank() }?.let {
             editor.putString(KEY_SAVED_PLAYLISTS_JSON, it)
+        }
+        json.optString(KEY_APP_ACTIVE_PLAYLISTS_JSON).takeIf { it.isNotBlank() }?.let {
+            editor.putString(KEY_APP_ACTIVE_PLAYLISTS_JSON, it)
         }
         json.optString(KEY_MUSIC_MODE).takeIf { it == MODE_APP || it == MODE_FOLDER }?.let {
             editor.putString(KEY_MUSIC_MODE, it)

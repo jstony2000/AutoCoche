@@ -3,16 +3,20 @@ package com.jstony.autocoche
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.SearchManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -25,6 +29,7 @@ import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
@@ -32,12 +37,16 @@ import android.text.TextWatcher
 import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,13 +60,18 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity() {
 
@@ -74,6 +88,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PLAYLIST_URL = "playlist_url"
         private const val KEY_PLAYLIST_NAME = "playlist_name"
         private const val KEY_SAVED_PLAYLISTS_JSON = "saved_playlists_json"
+        private const val KEY_APP_ACTIVE_PLAYLISTS_JSON = "active_playlists_by_app_json"
 
         private const val KEY_MUSIC_MODE = "music_mode" // "app" | "folder"
         private const val KEY_MUSIC_APP_PKG = "music_app_pkg"
@@ -104,6 +119,12 @@ class MainActivity : AppCompatActivity() {
     private data class SavedApp(val pkg: String, val name: String)
     private data class SavedFolder(val uri: String, val name: String)
     private data class SavedPlaylist(val name: String, val url: String, val appPkg: String)
+    private data class CollapsibleSection(
+        val card: View,
+        val header: View,
+        val content: View,
+        val arrow: TextView
+    )
 
     private lateinit var rootMainContainer: LinearLayout
     private lateinit var pillBluetooth: TextView
@@ -120,17 +141,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var vehicleButtonController: VehicleButtonController
 
     // Secciones desplegables
+    private lateinit var cardMusicSection: LinearLayout
     private lateinit var headerMusicSection: LinearLayout
     private lateinit var contentMusicSection: LinearLayout
     private lateinit var tvMusicSectionSummary: TextView
     private lateinit var tvMusicArrow: TextView
+    private lateinit var cardCarConfigSection: LinearLayout
     private lateinit var headerCarConfigSection: LinearLayout
     private lateinit var contentCarConfigSection: LinearLayout
     private lateinit var tvCarConfigSummary: TextView
     private lateinit var tvCarConfigArrow: TextView
+    private lateinit var cardBackupSection: LinearLayout
     private lateinit var headerBackupSection: LinearLayout
     private lateinit var contentBackupSection: LinearLayout
     private lateinit var tvBackupArrow: TextView
+    private lateinit var collapsibleSections: List<CollapsibleSection>
 
     // Mini reproductor local
     private lateinit var cardLocalPlayer: LinearLayout
@@ -198,6 +223,13 @@ class MainActivity : AppCompatActivity() {
     private var pendingSavePass: String = ""
 
     private var isBindingProfileFields: Boolean = false
+    private var isBindingPlaylistField: Boolean = false
+    private var expandedPlaylistsAppPkg: String? = null
+    private var sectionChangeSeq: Long = 0L
+    private var touchDownX: Float = 0f
+    private var touchDownY: Float = 0f
+    private var touchDownShouldCollapseOutside: Boolean = false
+    private var touchDownSectionSeq: Long = 0L
 
     @Volatile
     private var connectedBluetoothVehicle: VehicleId? = null
@@ -359,21 +391,33 @@ class MainActivity : AppCompatActivity() {
         refreshHardwarePills()
         updateVehicleButtonsUi()
         checkForAppUpdate(silent = true, autoInstall = true)
-        handleAutoLaunchIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleAutoLaunchIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleAutoLaunchIntent(intent: Intent?) {
-        val vehicleKey = intent?.getStringExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE) ?: return
-        intent.removeExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE)
-        val vehicle = VehicleId.fromKey(vehicleKey)
-        switchActiveVehicle(vehicle)
-        maybeAutoStartFlowForDetectedVehicle(vehicle, source = "Auto-BT")
+    private fun handleIncomingIntent(intent: Intent?) {
+        val vehicleKey = intent?.getStringExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE)
+        if (!vehicleKey.isNullOrBlank()) {
+            intent.removeExtra(CarBluetoothReceiver.EXTRA_AUTO_VEHICLE)
+            val vehicle = VehicleId.fromKey(vehicleKey)
+            switchActiveVehicle(vehicle)
+            maybeAutoStartFlowForDetectedVehicle(vehicle, source = "Auto-BT")
+            return
+        }
+
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            intent.action = Intent.ACTION_MAIN
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_SUBJECT)
+            handleSharedPlaylistText(rawText, subject)
+        }
     }
 
     private fun bindViews() {
@@ -390,17 +434,26 @@ class MainActivity : AppCompatActivity() {
         progressConnection = findViewById(R.id.progressConnection)
         btnCancel = findViewById(R.id.btnCancel)
 
+        cardMusicSection = findViewById(R.id.cardMusicSection)
         headerMusicSection = findViewById(R.id.headerMusicSection)
         contentMusicSection = findViewById(R.id.contentMusicSection)
         tvMusicSectionSummary = findViewById(R.id.tvMusicSectionSummary)
         tvMusicArrow = findViewById(R.id.tvMusicArrow)
+        cardCarConfigSection = findViewById(R.id.cardCarConfigSection)
         headerCarConfigSection = findViewById(R.id.headerCarConfigSection)
         contentCarConfigSection = findViewById(R.id.contentCarConfigSection)
         tvCarConfigSummary = findViewById(R.id.tvCarConfigSummary)
         tvCarConfigArrow = findViewById(R.id.tvCarConfigArrow)
+        cardBackupSection = findViewById(R.id.cardBackupSection)
         headerBackupSection = findViewById(R.id.headerBackupSection)
         contentBackupSection = findViewById(R.id.contentBackupSection)
         tvBackupArrow = findViewById(R.id.tvBackupArrow)
+
+        collapsibleSections = listOf(
+            CollapsibleSection(cardMusicSection, headerMusicSection, contentMusicSection, tvMusicArrow),
+            CollapsibleSection(cardCarConfigSection, headerCarConfigSection, contentCarConfigSection, tvCarConfigArrow),
+            CollapsibleSection(cardBackupSection, headerBackupSection, contentBackupSection, tvBackupArrow)
+        )
 
         cardLocalPlayer = findViewById(R.id.cardLocalPlayer)
         tvPlayerFolder = findViewById(R.id.tvPlayerFolder)
@@ -626,7 +679,12 @@ class MainActivity : AppCompatActivity() {
         btnDelayCycle.text = "$delaySec seg"
         switchAutoPlay.isChecked = prefs.getBoolean(KEY_AUTO_PLAY, true)
         switchShuffle.isChecked = prefs.getBoolean(KEY_SHUFFLE, false)
-        etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
+        isBindingPlaylistField = true
+        try {
+            etPlaylistUrl.setText(prefs.getString(KEY_PLAYLIST_URL, "") ?: "")
+        } finally {
+            isBindingPlaylistField = false
+        }
         validatePlaylistUrlField(showIfValid = false)
 
         val versionName = AppUpdater.getInstalledVersionName(this)
@@ -717,6 +775,7 @@ class MainActivity : AppCompatActivity() {
         val error = FormValidator.validatePlaylistUrl(raw)
         applyInputError(etPlaylistUrl, tvPlaylistUrlError, error)
         if (showIfValid && error != null) {
+            touchDownShouldCollapseOutside = false
             toggleSection(contentMusicSection, tvMusicArrow, expand = true)
             etPlaylistUrl.requestFocus()
         }
@@ -928,13 +987,137 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleSection(content: View, arrow: TextView, expand: Boolean? = null) {
         val shouldExpand = expand ?: (content.visibility != View.VISIBLE)
-        if ((content.visibility == View.VISIBLE) == shouldExpand) return
+        val otherOpenSections = if (::collapsibleSections.isInitialized && shouldExpand) {
+            collapsibleSections.filter { it.content !== content && it.content.visibility == View.VISIBLE }
+        } else {
+            emptyList()
+        }
+        if ((content.visibility == View.VISIBLE) == shouldExpand && otherOpenSections.isEmpty()) {
+            return
+        }
+
         try {
             TransitionManager.beginDelayedTransition(rootMainContainer)
         } catch (_: Exception) {
         }
-        content.visibility = if (shouldExpand) View.VISIBLE else View.GONE
-        arrow.animate().rotation(if (shouldExpand) 90f else 0f).setDuration(180L).start()
+
+        otherOpenSections.forEach { collapseSectionImmediate(it) }
+
+        if (shouldExpand) {
+            touchDownShouldCollapseOutside = false
+            content.visibility = View.VISIBLE
+            arrow.animate().rotation(90f).setDuration(180L).start()
+        } else {
+            val targetSection = if (::collapsibleSections.isInitialized) {
+                collapsibleSections.firstOrNull { it.content === content }
+            } else {
+                null
+            }
+            if (targetSection != null) {
+                collapseSectionImmediate(targetSection)
+            } else {
+                hideSoftKeyboardIfFocusedInside(content)
+                content.visibility = View.GONE
+                arrow.animate().rotation(0f).setDuration(180L).start()
+            }
+        }
+        sectionChangeSeq++
+    }
+
+    private fun collapseSectionImmediate(section: CollapsibleSection) {
+        if (section.content.visibility != View.VISIBLE) return
+        hideSoftKeyboardIfFocusedInside(section.content)
+        section.content.visibility = View.GONE
+        section.arrow.animate().rotation(0f).setDuration(180L).start()
+        if (section.content === contentMusicSection && expandedPlaylistsAppPkg != null) {
+            expandedPlaylistsAppPkg = null
+            renderQuickMusicButtons()
+        }
+    }
+
+    private fun collapseAllSections(exceptCard: View? = null) {
+        if (!::collapsibleSections.isInitialized) return
+        val toCollapse = collapsibleSections.filter {
+            it.card !== exceptCard && it.content.visibility == View.VISIBLE
+        }
+        if (toCollapse.isEmpty()) return
+        try {
+            TransitionManager.beginDelayedTransition(rootMainContainer)
+        } catch (_: Exception) {
+        }
+        toCollapse.forEach { collapseSectionImmediate(it) }
+        sectionChangeSeq++
+    }
+
+    private fun hideSoftKeyboardIfFocusedInside(container: View) {
+        val focused = currentFocus ?: return
+        var current: Any? = focused
+        var isInside = false
+        while (current is View) {
+            if (current === container) {
+                isInside = true
+                break
+            }
+            current = current.parent
+        }
+        if (isInside) {
+            focused.clearFocus()
+            try {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(focused.windowToken, 0)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun isPointInsideView(view: View, rawX: Float, rawY: Float): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val x = rawX.toInt()
+        val y = rawY.toInt()
+        return x >= loc[0] && x <= loc[0] + view.width && y >= loc[1] && y <= loc[1] + view.height
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (::collapsibleSections.isInitialized) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val openSection = collapsibleSections.firstOrNull { it.content.visibility == View.VISIBLE }
+                    if (openSection == null) {
+                        touchDownShouldCollapseOutside = false
+                    } else {
+                        touchDownX = ev.rawX
+                        touchDownY = ev.rawY
+                        touchDownSectionSeq = sectionChangeSeq
+                        val insideOpenCard = isPointInsideView(openSection.card, ev.rawX, ev.rawY)
+                        val insideAnyHeader = collapsibleSections.any { isPointInsideView(it.header, ev.rawX, ev.rawY) }
+                        val insideMusicSummaryPill = isPointInsideView(tvActiveMusicSummary, ev.rawX, ev.rawY)
+                        touchDownShouldCollapseOutside =
+                            !insideOpenCard && !insideAnyHeader && !insideMusicSummaryPill
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    touchDownShouldCollapseOutside = false
+                }
+            }
+        }
+
+        val handled = super.dispatchTouchEvent(ev)
+
+        if (::collapsibleSections.isInitialized &&
+            ev.actionMasked == MotionEvent.ACTION_UP &&
+            touchDownShouldCollapseOutside
+        ) {
+            touchDownShouldCollapseOutside = false
+            val distance = hypot((ev.rawX - touchDownX).toDouble(), (ev.rawY - touchDownY).toDouble())
+            val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+            if (distance <= touchSlop && sectionChangeSeq == touchDownSectionSeq) {
+                collapseAllSections()
+            }
+        }
+
+        return handled
     }
 
     private fun onVehicleButtonClicked(vehicle: VehicleId) {
@@ -1132,14 +1315,20 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                if (isBindingPlaylistField) return
                 val url = s?.toString()?.trim() ?: ""
-                val matchedName = getSavedPlaylists().firstOrNull { it.url == url }?.name ?: ""
+                val activePkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+                val matchedName = getSavedPlaylists()
+                    .firstOrNull { (it.appPkg == activePkg || it.appPkg.isBlank()) && it.url == url }
+                    ?.name ?: ""
                 prefs.edit()
                     .putString(KEY_PLAYLIST_URL, url)
                     .putString(KEY_PLAYLIST_NAME, matchedName)
                     .apply()
+                saveActivePlaylistForApp(activePkg, matchedName, url)
                 validatePlaylistUrlField(showIfValid = false)
                 updateActiveMusicSummary()
+                renderQuickMusicButtons()
             }
         })
 
@@ -1341,10 +1530,21 @@ class MainActivity : AppCompatActivity() {
             val ssid = etWifiSsid.text?.toString()?.trim() ?: ""
             val pass = etWifiPass.text?.toString() ?: VehicleProfileManager.DEFAULT_WIFI_PASS
             val playlist = etPlaylistUrl.text?.toString()?.trim() ?: ""
+            val activePkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+            val existingUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim() ?: ""
+            val playlistName = if (playlist == existingUrl) {
+                prefs.getString(KEY_PLAYLIST_NAME, "")?.trim() ?: ""
+            } else {
+                getSavedPlaylists()
+                    .firstOrNull { (it.appPkg == activePkg || it.appPkg.isBlank()) && it.url == playlist }
+                    ?.name ?: ""
+            }
             vehicleProfileManager.saveWifi(active, ssid, pass, sync = true)
             prefs.edit()
                 .putString(KEY_PLAYLIST_URL, playlist)
+                .putString(KEY_PLAYLIST_NAME, playlistName)
                 .commit()
+            saveActivePlaylistForApp(activePkg, playlistName, playlist)
         } catch (_: Exception) {
         }
     }
@@ -1471,19 +1671,105 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString(KEY_SAVED_APPS_JSON, arr.toString()).apply()
     }
 
-    private fun selectAndSaveMusicApp(pkg: String, name: String) {
+    private fun getActivePlaylistForApp(appPkg: String): Pair<String, String> {
+        val raw = prefs.getString(KEY_APP_ACTIVE_PLAYLISTS_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val root = JSONObject(raw)
+                val obj = root.optJSONObject(appPkg)
+                if (obj != null) {
+                    val name = obj.optString("name", "").trim()
+                    val url = obj.optString("url", "").trim()
+                    return name to url
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return "" to ""
+    }
+
+    private fun saveActivePlaylistForApp(appPkg: String, name: String, url: String) {
+        if (appPkg.isBlank()) return
+        val root = try {
+            val raw = prefs.getString(KEY_APP_ACTIVE_PLAYLISTS_JSON, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (url.isBlank()) {
+            root.put(appPkg, JSONObject().put("name", "").put("url", ""))
+        } else {
+            root.put(appPkg, JSONObject().put("name", name).put("url", url))
+        }
+        prefs.edit().putString(KEY_APP_ACTIVE_PLAYLISTS_JSON, root.toString()).apply()
+    }
+
+    private fun selectAndSaveMusicApp(pkg: String, name: String, expandDropdown: Boolean = false) {
         val saved = getSavedMusicApps()
-        saved.removeAll { it.pkg == pkg }
-        saved.add(0, SavedApp(pkg, name))
-        saveMusicAppsList(saved)
+        val existingIdx = saved.indexOfFirst { it.pkg == pkg }
+        if (existingIdx < 0) {
+            saved.add(0, SavedApp(pkg, name))
+            saveMusicAppsList(saved)
+        } else if (saved[existingIdx].name != name) {
+            saved[existingIdx] = SavedApp(pkg, name)
+            saveMusicAppsList(saved)
+        }
+
+        val currentMode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+        val currentPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+        val currentUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim().orEmpty()
+        val currentName = prefs.getString(KEY_PLAYLIST_NAME, "")?.trim().orEmpty()
+        if (currentMode == MODE_APP && currentPkg.isNotBlank() && currentPkg != pkg) {
+            saveActivePlaylistForApp(currentPkg, currentName, currentUrl)
+        }
+
+        var (nextName, nextUrl) = getActivePlaylistForApp(pkg)
+        val hasStoredEntry = try {
+            val raw = prefs.getString(KEY_APP_ACTIVE_PLAYLISTS_JSON, null)
+            !raw.isNullOrBlank() && JSONObject(raw).has(pkg)
+        } catch (_: Exception) {
+            false
+        }
+        if (!hasStoredEntry) {
+            if (currentPkg == pkg && currentUrl.isNotBlank()) {
+                nextName = currentName
+                nextUrl = currentUrl
+            } else if (currentUrl.isNotBlank()) {
+                val matchedForTarget = getSavedPlaylists().firstOrNull {
+                    it.appPkg == pkg && it.url == currentUrl
+                }
+                if (matchedForTarget != null) {
+                    nextName = matchedForTarget.name
+                    nextUrl = matchedForTarget.url
+                }
+            }
+        }
+
+        if (expandDropdown) {
+            expandedPlaylistsAppPkg = pkg
+        }
 
         prefs.edit()
             .putString(KEY_MUSIC_MODE, MODE_APP)
             .putString(KEY_MUSIC_APP_PKG, pkg)
             .putString(KEY_MUSIC_APP_NAME, name)
+            .putString(KEY_PLAYLIST_URL, nextUrl)
+            .putString(KEY_PLAYLIST_NAME, nextName)
             .apply()
+
+        isBindingPlaylistField = true
+        try {
+            etPlaylistUrl.setText(nextUrl)
+        } finally {
+            isBindingPlaylistField = false
+        }
+        validatePlaylistUrlField(showIfValid = false)
         applyMusicModeUi(MODE_APP)
-        tvStatus.text = "Música seleccionada: 🎵 $name (toca de nuevo para elegir playlist)"
+        tvStatus.text = if (nextUrl.isNotBlank() && nextName.isNotBlank()) {
+            "🎵 $name · Playlist activa: $nextName"
+        } else {
+            "Música seleccionada: 🎵 $name"
+        }
     }
 
     private fun getSavedPlaylists(): MutableList<SavedPlaylist> {
@@ -1520,19 +1806,62 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString(KEY_SAVED_PLAYLISTS_JSON, arr.toString()).apply()
     }
 
-    private fun applyPlaylistSelection(name: String, url: String, appName: String) {
+    private fun applyPlaylistSelection(
+        name: String,
+        url: String,
+        appName: String,
+        appPkg: String = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+    ) {
         prefs.edit()
             .putString(KEY_PLAYLIST_URL, url)
             .putString(KEY_PLAYLIST_NAME, name)
             .apply()
-        etPlaylistUrl.setText(url)
+        saveActivePlaylistForApp(appPkg, name, url)
+        isBindingPlaylistField = true
+        try {
+            etPlaylistUrl.setText(url)
+        } finally {
+            isBindingPlaylistField = false
+        }
         validatePlaylistUrlField(showIfValid = false)
         updateActiveMusicSummary()
+        renderQuickMusicButtons()
         tvStatus.text = if (url.isBlank()) {
             "🎵 $appName · Se abrirá la app normal"
         } else {
             "🎶 Playlist activa para $appName: $name"
         }
+    }
+
+    private fun handleSharedPlaylistText(rawText: String?, subject: String?) {
+        val parsed = PlaylistShareParser.extractFromSharedText(rawText, subject)
+        if (parsed == null) {
+            Toast.makeText(
+                this,
+                "No se encontró un enlace válido de playlist en el texto compartido.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val savedApps = getSavedMusicApps()
+        val fallbackPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+        val targetPkg = PlaylistShareParser.resolveBestSavedAppPkg(
+            provider = parsed.provider,
+            savedApps = savedApps.map { it.pkg to it.name },
+            fallbackPkg = fallbackPkg
+        )
+        val targetName = savedApps.firstOrNull { it.pkg == targetPkg }?.name
+            ?: prefs.getString(KEY_MUSIC_APP_NAME, DEFAULT_MUSIC_NAME)
+            ?: DEFAULT_MUSIC_NAME
+
+        showAddPlaylistDialog(
+            appPkg = targetPkg,
+            appName = targetName,
+            launchAfterSave = false,
+            prefillUrl = parsed.url,
+            prefillName = parsed.suggestedName,
+            fromShare = true
+        )
     }
 
     private fun showPlaylistPickerForApp(
@@ -1550,7 +1879,7 @@ class MainActivity : AppCompatActivity() {
         val normalPrefix = if (currentUrl.isBlank()) "✓ " else ""
         items.add("${normalPrefix}▶ Abrir $appName normal (sin playlist)")
         actions.add {
-            applyPlaylistSelection("", "", appName)
+            applyPlaylistSelection("", "", appName, appPkg)
             if (launchAfterPick) quickLaunchActiveMusic()
         }
 
@@ -1558,7 +1887,7 @@ class MainActivity : AppCompatActivity() {
             val mark = if (playlist.url == currentUrl) "✓ " else ""
             items.add("${mark}🎶 ${playlist.name}")
             actions.add {
-                applyPlaylistSelection(playlist.name, playlist.url, appName)
+                applyPlaylistSelection(playlist.name, playlist.url, appName, appPkg)
                 if (launchAfterPick) quickLaunchActiveMusic()
             }
         }
@@ -1587,7 +1916,11 @@ class MainActivity : AppCompatActivity() {
     private fun showAddPlaylistDialog(
         appPkg: String,
         appName: String,
-        launchAfterSave: Boolean
+        launchAfterSave: Boolean,
+        prefillUrl: String? = null,
+        prefillName: String? = null,
+        fromShare: Boolean = false,
+        editingOldUrl: String? = null
     ) {
         val density = resources.displayMetrics.density
         val pad = (18 * density).toInt()
@@ -1596,61 +1929,218 @@ class MainActivity : AppCompatActivity() {
             setPadding(pad, (8 * density).toInt(), pad, 0)
         }
 
+        var initialUrl = prefillUrl?.trim().orEmpty()
+        var initialName = prefillName?.trim().orEmpty()
+        if (prefillUrl == null && editingOldUrl == null) {
+            val existingUrl = etPlaylistUrl.text?.toString()?.trim().orEmpty()
+            val savedPlaylists = getSavedPlaylists()
+            if (existingUrl.isNotBlank() && savedPlaylists.none { (it.appPkg == appPkg || it.appPkg.isBlank()) && it.url == existingUrl }) {
+                initialUrl = existingUrl
+            } else {
+                val clipText = try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+                } catch (_: Exception) {
+                    null
+                }
+                val parsedClip = PlaylistShareParser.extractFromSharedText(clipText)
+                if (parsedClip != null && savedPlaylists.none { (it.appPkg == appPkg || it.appPkg.isBlank()) && it.url == parsedClip.url }) {
+                    initialUrl = parsedClip.url
+                    if (initialName.isBlank()) {
+                        initialName = parsedClip.suggestedName
+                    }
+                }
+            }
+        }
+
+        val searchCapable = PlaylistShareParser.isSearchCapableApp(appPkg, appName)
+        val helpText = TextView(this).apply {
+            text = when {
+                fromShare -> "Enlace recibido por Compartir. Revisa el nombre y pulsa Guardar."
+                searchCapable -> "Comparte el enlace → AutoCoche, o deja el enlace vacío para abrir una lista por nombre (ej: Descargado)."
+                else -> "Truco: desde la app pulsa Compartir → AutoCoche para guardarla en 1 toque."
+            }
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            textSize = 12f
+            setPadding(0, 0, 0, (10 * density).toInt())
+        }
+
         val inputName = EditText(this).apply {
             hint = "Nombre (ej: Rock coche, Viaje...)"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
             setSingleLine(true)
+            if (initialName.isNotBlank()) {
+                setText(initialName)
+            }
         }
-        val existingUrl = etPlaylistUrl.text?.toString()?.trim().orEmpty()
         val inputUrl = EditText(this).apply {
-            hint = "Enlace (https://... o spotify:...)"
+            hint = if (searchCapable) {
+                "Enlace (o vacío para buscar por nombre)"
+            } else {
+                "Enlace (https://... o spotify:...)"
+            }
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
             setSingleLine(true)
-            if (existingUrl.isNotBlank() && getSavedPlaylists().none { it.url == existingUrl }) {
-                setText(existingUrl)
+            if (initialUrl.isNotBlank()) {
+                setText(initialUrl)
             }
         }
+        container.addView(helpText)
         container.addView(inputName)
         container.addView(inputUrl)
 
-        AlertDialog.Builder(this)
-            .setTitle("Nueva playlist para $appName")
-            .setView(container)
+        val scrollView = ScrollView(this).apply {
+            addView(container)
+        }
+
+        val title = if (editingOldUrl != null) "Editar playlist · $appName" else "Nueva playlist para $appName"
+        val builder = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(scrollView)
             .setPositiveButton("Guardar") { _, _ ->
-                val rawUrl = inputUrl.text?.toString()?.trim().orEmpty()
-                if (rawUrl.isBlank()) {
+                val rawInputUrl = inputUrl.text?.toString()?.trim().orEmpty()
+                val rawInputName = inputName.text?.toString()?.trim().orEmpty()
+                val extractedUrl = if (rawInputUrl.isNotBlank() && !PlaylistShareParser.isSearchTarget(rawInputUrl)) {
+                    PlaylistShareParser.extractFromSharedText(rawInputUrl)?.url ?: rawInputUrl
+                } else {
+                    rawInputUrl
+                }
+                val finalUrl = if (extractedUrl.isBlank() &&
+                    rawInputName.isNotBlank() &&
+                    PlaylistShareParser.isSearchCapableApp(appPkg, appName)
+                ) {
+                    PlaylistShareParser.buildSearchTarget(rawInputName)
+                } else {
+                    extractedUrl
+                }
+                if (finalUrl.isBlank()) {
                     Toast.makeText(this, "Pega el enlace de la playlist o álbum.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                val urlErr = FormValidator.validatePlaylistUrl(rawUrl)
+                val urlErr = FormValidator.validatePlaylistUrl(finalUrl)
                 if (urlErr != null) {
                     Toast.makeText(this, urlErr, Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                val name = inputName.text?.toString()?.trim().orEmpty().ifBlank { "Playlist $appName" }
+                val name = rawInputName.ifBlank { "Playlist $appName" }
                 val list = getSavedPlaylists()
-                list.removeAll { it.appPkg == appPkg && it.url == rawUrl }
-                list.add(0, SavedPlaylist(name = name, url = rawUrl, appPkg = appPkg))
+                list.removeAll {
+                    (it.appPkg == appPkg || it.appPkg.isBlank()) &&
+                        (it.url == finalUrl || (editingOldUrl != null && it.url == editingOldUrl))
+                }
+                list.add(0, SavedPlaylist(name = name, url = finalUrl, appPkg = appPkg))
                 savePlaylistsList(list)
-                applyPlaylistSelection(name, rawUrl, appName)
+
+                val currentMode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
+                val currentPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
+                expandedPlaylistsAppPkg = appPkg
+                if (currentMode != MODE_APP || currentPkg != appPkg) {
+                    selectAndSaveMusicApp(appPkg, appName, expandDropdown = true)
+                }
+                applyPlaylistSelection(name, finalUrl, appName, appPkg)
+                toggleSection(contentMusicSection, tvMusicArrow, expand = true)
                 if (launchAfterSave) quickLaunchActiveMusic()
             }
-            .setNeutralButton("Abrir $appName") { _, _ ->
+            .setNegativeButton("Cancelar", null)
+
+        if (fromShare && getSavedMusicApps().size > 1) {
+            builder.setNeutralButton("Cambiar app") { _, _ ->
+                val apps = getSavedMusicApps()
+                val labels = apps.map { "🎵 ${it.name}" }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Guardar playlist en...")
+                    .setItems(labels) { _, which ->
+                        val chosen = apps[which]
+                        showAddPlaylistDialog(
+                            appPkg = chosen.pkg,
+                            appName = chosen.name,
+                            launchAfterSave = launchAfterSave,
+                            prefillUrl = inputUrl.text?.toString()?.trim().orEmpty().ifBlank { initialUrl },
+                            prefillName = inputName.text?.toString()?.trim().orEmpty(),
+                            fromShare = true,
+                            editingOldUrl = editingOldUrl
+                        )
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+        } else if (!fromShare && editingOldUrl == null) {
+            builder.setNeutralButton("Abrir app") { _, _ ->
                 val launchIntent = packageManager.getLaunchIntentForPackage(appPkg)
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
                     Toast.makeText(
                         this,
-                        "Copia el enlace de compartir de tu playlist y pégalo aquí.",
+                        "Pulsa Compartir → AutoCoche en tu playlist.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
+
+        val dialog = builder.show()
+        if ((initialUrl.startsWith("http://", ignoreCase = true) ||
+                initialUrl.startsWith("https://", ignoreCase = true)) &&
+            inputName.text.isNullOrBlank()
+        ) {
+            lifecycleScope.launch {
+                val fetched = fetchPlaylistTitleFromUrl(initialUrl)
+                if (!fetched.isNullOrBlank() && dialog.isShowing && inputName.text.isNullOrBlank()) {
+                    inputName.setText(fetched)
+                    inputName.setSelection(fetched.length)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchPlaylistTitleFromUrl(url: String): String? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                )
+            }
+            if (conn.responseCode !in 200..399) return@withContext null
+            val html = conn.inputStream.use { stream ->
+                val buffer = ByteArray(65_536)
+                var total = 0
+                while (total < buffer.size) {
+                    val read = stream.read(buffer, total, buffer.size - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                String(buffer, 0, total, Charsets.UTF_8)
+            }
+            PlaylistShareParser.extractHtmlTitle(html)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun removeSinglePlaylist(appPkg: String, appName: String, target: SavedPlaylist) {
+        val list = getSavedPlaylists()
+        list.removeAll { it.url == target.url && (it.appPkg == target.appPkg || it.appPkg == appPkg) }
+        savePlaylistsList(list)
+        if (prefs.getString(KEY_PLAYLIST_URL, "")?.trim() == target.url) {
+            applyPlaylistSelection("", "", appName, appPkg)
+        } else {
+            val (_, savedActiveUrl) = getActivePlaylistForApp(appPkg)
+            if (savedActiveUrl == target.url) {
+                saveActivePlaylistForApp(appPkg, "", "")
+            }
+            renderQuickMusicButtons()
+        }
+        Toast.makeText(this, "Playlist '${target.name}' quitada.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showRemovePlaylistDialog(
@@ -1662,14 +2152,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Quitar playlist de $appName")
             .setItems(labels) { _, which ->
-                val target = appPlaylists[which]
-                val list = getSavedPlaylists()
-                list.removeAll { it.url == target.url && (it.appPkg == target.appPkg || it.appPkg == appPkg) }
-                savePlaylistsList(list)
-                if (prefs.getString(KEY_PLAYLIST_URL, "")?.trim() == target.url) {
-                    applyPlaylistSelection("", "", appName)
-                }
-                Toast.makeText(this, "Playlist '${target.name}' quitada.", Toast.LENGTH_SHORT).show()
+                removeSinglePlaylist(appPkg, appName, appPlaylists[which])
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -1681,21 +2164,44 @@ class MainActivity : AppCompatActivity() {
         val mode = prefs.getString(KEY_MUSIC_MODE, MODE_APP) ?: MODE_APP
         val activeAppPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG) ?: DEFAULT_MUSIC_PKG
         val activeFolderUri = prefs.getString(KEY_FOLDER_URI, null)
+        val currentUrl = prefs.getString(KEY_PLAYLIST_URL, "")?.trim().orEmpty()
+        val currentName = prefs.getString(KEY_PLAYLIST_NAME, "")?.trim().orEmpty()
+        val allPlaylists = getSavedPlaylists()
 
         val savedApps = getSavedMusicApps()
         val savedFolders = getSavedFolders()
 
         savedApps.forEach { app ->
             val isSelected = (mode == MODE_APP && app.pkg == activeAppPkg)
+            val appPlaylists = allPlaylists.filter {
+                it.appPkg == app.pkg || (it.appPkg.isBlank() && isSelected)
+            }
+            val (activeName, activeUrl) = if (isSelected) {
+                currentName to currentUrl
+            } else {
+                getActivePlaylistForApp(app.pkg)
+            }
+            val isExpanded = (expandedPlaylistsAppPkg == app.pkg)
             val canRemove = savedApps.size > 1 || savedFolders.isNotEmpty()
-            val btn = createQuickMusicButton(
-                label = "🎵 ${app.name}",
+
+            val row = createQuickMusicAppRow(
+                app = app,
                 isSelected = isSelected,
+                isExpanded = isExpanded,
+                activePlaylistName = activeName,
+                activePlaylistUrl = activeUrl,
+                playlistCount = appPlaylists.size,
                 onClick = {
-                    if (isSelected) {
-                        showPlaylistPickerForApp(app.pkg, app.name, launchAfterPick = false)
+                    try {
+                        TransitionManager.beginDelayedTransition(rootMainContainer)
+                    } catch (_: Exception) {
+                    }
+                    if (!isSelected) {
+                        expandedPlaylistsAppPkg = app.pkg
+                        selectAndSaveMusicApp(app.pkg, app.name, expandDropdown = true)
                     } else {
-                        selectAndSaveMusicApp(app.pkg, app.name)
+                        expandedPlaylistsAppPkg = if (isExpanded) null else app.pkg
+                        renderQuickMusicButtons()
                     }
                 },
                 onLongClick = if (canRemove) {
@@ -1704,7 +2210,17 @@ class MainActivity : AppCompatActivity() {
                     null
                 }
             )
-            containerQuickMusicSources.addView(btn)
+            containerQuickMusicSources.addView(row)
+
+            if (isExpanded) {
+                val drawer = createInlinePlaylistsDrawer(
+                    app = app,
+                    appPlaylists = appPlaylists,
+                    isAppSelected = isSelected,
+                    activePlaylistUrl = activeUrl
+                )
+                containerQuickMusicSources.addView(drawer)
+            }
         }
 
         savedFolders.forEach { folder ->
@@ -1713,6 +2229,7 @@ class MainActivity : AppCompatActivity() {
                 label = "📁 ${folder.name}",
                 isSelected = isSelected,
                 onClick = {
+                    expandedPlaylistsAppPkg = null
                     selectAndSaveFolder(folder.uri, folder.name)
                     setMusicMode(MODE_FOLDER)
                     tvStatus.text = "Música seleccionada: 📁 ${folder.name}"
@@ -1720,6 +2237,323 @@ class MainActivity : AppCompatActivity() {
                 onLongClick = { confirmRemoveMusicFolder(folder) }
             )
             containerQuickMusicSources.addView(btn)
+        }
+    }
+
+    private fun createQuickMusicAppRow(
+        app: SavedApp,
+        isSelected: Boolean,
+        isExpanded: Boolean,
+        activePlaylistName: String,
+        activePlaylistUrl: String,
+        playlistCount: Int,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null
+    ): LinearLayout {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val bgColor = if (isSelected) {
+            ContextCompat.getColor(this, R.color.accent_blue)
+        } else {
+            android.graphics.Color.parseColor("#1E293B")
+        }
+        val strokeColor = if (isSelected) {
+            android.graphics.Color.parseColor("#93C5FD")
+        } else {
+            android.graphics.Color.parseColor("#334155")
+        }
+        val shape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(12).toFloat()
+            setColor(bgColor)
+            setStroke(if (isSelected) dp(2) else dp(1), strokeColor)
+        }
+        val ripple = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null)
+
+        val subtitleText = when {
+            activePlaylistUrl.isNotBlank() -> "🎶 ${activePlaylistName.ifBlank { "Playlist activa" }}"
+            playlistCount > 0 -> "$playlistCount ${if (playlistCount == 1) "playlist guardada" else "playlists guardadas"}"
+            else -> ""
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(52)
+            background = ripple
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = if (isExpanded) dp(4) else dp(8)
+            }
+
+            val textCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val titleView = TextView(this@MainActivity).apply {
+                text = "🎵 ${app.name}"
+                textSize = 14f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(
+                    if (isSelected) android.graphics.Color.WHITE
+                    else android.graphics.Color.parseColor("#E2E8F0")
+                )
+            }
+            textCol.addView(titleView)
+
+            if (subtitleText.isNotEmpty()) {
+                val subView = TextView(this@MainActivity).apply {
+                    text = subtitleText
+                    textSize = 12f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(
+                        if (isSelected) android.graphics.Color.parseColor("#DBEAFE")
+                        else android.graphics.Color.parseColor("#38BDF8")
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(2)
+                    }
+                }
+                textCol.addView(subView)
+            }
+            addView(textCol)
+
+            val rightCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = dp(8)
+                }
+            }
+            if (isSelected) {
+                val checkView = TextView(this@MainActivity).apply {
+                    text = "✓"
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(android.graphics.Color.WHITE)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(6)
+                    }
+                }
+                rightCol.addView(checkView)
+            }
+            val arrowView = TextView(this@MainActivity).apply {
+                text = if (isExpanded) "▾" else "▸"
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 18f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(
+                    if (isSelected) android.graphics.Color.WHITE
+                    else android.graphics.Color.parseColor("#93C5FD")
+                )
+            }
+            rightCol.addView(arrowView)
+            addView(rightCol)
+
+            setOnClickListener { onClick() }
+            if (onLongClick != null) {
+                setOnLongClickListener {
+                    onLongClick()
+                    true
+                }
+            }
+        }
+    }
+
+    private fun createInlinePlaylistsDrawer(
+        app: SavedApp,
+        appPlaylists: List<SavedPlaylist>,
+        isAppSelected: Boolean,
+        activePlaylistUrl: String
+    ): LinearLayout {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val drawerBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(12).toFloat()
+            setColor(android.graphics.Color.parseColor("#0B1222"))
+            setStroke(dp(1), android.graphics.Color.parseColor("#263554"))
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = drawerBg
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(8)
+                bottomMargin = dp(10)
+            }
+
+            addView(
+                createInlinePlaylistRow(
+                    label = "▶ Abrir normal (sin playlist)",
+                    isActive = activePlaylistUrl.isBlank(),
+                    onClick = {
+                        if (!isAppSelected) {
+                            selectAndSaveMusicApp(app.pkg, app.name, expandDropdown = true)
+                        }
+                        applyPlaylistSelection("", "", app.name, app.pkg)
+                    }
+                )
+            )
+
+            appPlaylists.forEach { playlist ->
+                addView(
+                    createInlinePlaylistRow(
+                        label = "🎶 ${playlist.name}",
+                        isActive = (activePlaylistUrl == playlist.url),
+                        onClick = {
+                            if (!isAppSelected) {
+                                selectAndSaveMusicApp(app.pkg, app.name, expandDropdown = true)
+                            }
+                            applyPlaylistSelection(playlist.name, playlist.url, app.name, app.pkg)
+                        },
+                        onLongClick = {
+                            val opts = arrayOf("✏️ Editar playlist", "🗑 Quitar playlist")
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(playlist.name)
+                                .setItems(opts) { _, which ->
+                                    if (which == 0) {
+                                        showAddPlaylistDialog(
+                                            appPkg = app.pkg,
+                                            appName = app.name,
+                                            launchAfterSave = false,
+                                            prefillUrl = playlist.url,
+                                            prefillName = playlist.name,
+                                            editingOldUrl = playlist.url
+                                        )
+                                    } else {
+                                        removeSinglePlaylist(app.pkg, app.name, playlist)
+                                    }
+                                }
+                                .setNegativeButton("Cancelar", null)
+                                .show()
+                        }
+                    )
+                )
+            }
+
+            val addBtn = MaterialButton(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4)
+                }
+                text = "➕ Añadir playlist"
+                isAllCaps = false
+                textSize = 13f
+                minHeight = dp(44)
+                minimumHeight = dp(44)
+                insetTop = 0
+                insetBottom = 0
+                cornerRadius = dp(10)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setTypeface(typeface, Typeface.BOLD)
+                backgroundTintList = ColorStateList.valueOf(android.graphics.Color.parseColor("#1E293B"))
+                setTextColor(android.graphics.Color.parseColor("#38BDF8"))
+                setOnClickListener {
+                    showAddPlaylistDialog(app.pkg, app.name, launchAfterSave = false)
+                }
+            }
+            addView(addBtn)
+        }
+    }
+
+    private fun createInlinePlaylistRow(
+        label: String,
+        isActive: Boolean,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null
+    ): LinearLayout {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val rowShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(10).toFloat()
+            if (isActive) {
+                setColor(android.graphics.Color.parseColor("#1E3A8A"))
+                setStroke(dp(1), android.graphics.Color.parseColor("#60A5FA"))
+            } else {
+                setColor(android.graphics.Color.parseColor("#131C31"))
+            }
+        }
+        val ripple = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), rowShape, null)
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(44)
+            background = ripple
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(4)
+            }
+
+            val titleView = TextView(this@MainActivity).apply {
+                text = label
+                textSize = 13f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                if (isActive) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(
+                    if (isActive) android.graphics.Color.WHITE
+                    else android.graphics.Color.parseColor("#E2E8F0")
+                )
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            addView(titleView)
+
+            if (isActive) {
+                val markView = TextView(this@MainActivity).apply {
+                    text = "✓"
+                    textSize = 14f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(android.graphics.Color.parseColor("#4ADE80"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = dp(8)
+                    }
+                }
+                addView(markView)
+            }
+
+            setOnClickListener { onClick() }
+            if (onLongClick != null) {
+                setOnLongClickListener {
+                    onLongClick()
+                    true
+                }
+            }
         }
     }
 
@@ -1790,20 +2624,28 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Quitar") { _, _ ->
                 val saved = getSavedMusicApps()
                 saved.removeAll { it.pkg == app.pkg }
-                val arr = JSONArray()
-                saved.distinctBy { it.pkg }.take(12).forEach { a ->
-                    arr.put(JSONObject().put("pkg", a.pkg).put("name", a.name))
+                saveMusicAppsList(saved)
+                if (expandedPlaylistsAppPkg == app.pkg) {
+                    expandedPlaylistsAppPkg = null
                 }
-                prefs.edit().putString(KEY_SAVED_APPS_JSON, arr.toString()).apply()
 
                 val currentPkg = prefs.getString(KEY_MUSIC_APP_PKG, DEFAULT_MUSIC_PKG)
                 if (currentPkg == app.pkg) {
                     val fallbackApp = saved.firstOrNull()
                     if (fallbackApp != null) {
+                        val (nextName, nextUrl) = getActivePlaylistForApp(fallbackApp.pkg)
                         prefs.edit()
                             .putString(KEY_MUSIC_APP_PKG, fallbackApp.pkg)
                             .putString(KEY_MUSIC_APP_NAME, fallbackApp.name)
+                            .putString(KEY_PLAYLIST_URL, nextUrl)
+                            .putString(KEY_PLAYLIST_NAME, nextName)
                             .apply()
+                        isBindingPlaylistField = true
+                        try {
+                            etPlaylistUrl.setText(nextUrl)
+                        } finally {
+                            isBindingPlaylistField = false
+                        }
                     } else {
                         val fallbackFolder = getSavedFolders().firstOrNull()
                         if (fallbackFolder != null) {
@@ -1890,7 +2732,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Selecciona cualquier app de música")
             .setItems(labels) { _, which ->
                 val chosen = apps[which]
-                selectAndSaveMusicApp(chosen.pkg, chosen.name)
+                selectAndSaveMusicApp(chosen.pkg, chosen.name, expandDropdown = true)
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -2670,8 +3512,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun launchMusicApp(pkg: String, playlistUrl: String): Boolean {
-        if (playlistUrl.isNotBlank()) {
+        if (PlaylistShareParser.isSearchTarget(playlistUrl)) {
+            val query = PlaylistShareParser.searchQueryFromTarget(playlistUrl)
+            try {
+                val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    setPackage(pkg)
+                    putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE)
+                    putExtra(MediaStore.EXTRA_MEDIA_PLAYLIST, query)
+                    putExtra(SearchManager.QUERY, query)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(searchIntent)
+                return true
+            } catch (_: Exception) {
+            }
+        } else if (playlistUrl.isNotBlank()) {
             try {
                 val uriIntent = Intent(Intent.ACTION_VIEW, Uri.parse(playlistUrl)).apply {
                     setPackage(pkg)

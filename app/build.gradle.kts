@@ -15,8 +15,8 @@ android {
         targetSdk = 28
         // versionCode y versionName siempre crecientes en GitHub Actions
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        val baseVersionName = "1.10"
-        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 10
+        val baseVersionName = "1.16"
+        versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 16
         versionName = if (ciRunNumber != null) "$baseVersionName.$ciRunNumber" else "$baseVersionName.0"
     }
 

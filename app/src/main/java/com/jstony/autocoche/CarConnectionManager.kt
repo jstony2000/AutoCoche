@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
@@ -71,6 +72,53 @@ class CarConnectionManager(private val context: Context) {
             return null
         }
         return unquoted
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun isWifiTransportActive(wifiManager: WifiManager = getWifiManager()): Boolean {
+        if (!wifiManager.isWifiEnabled) return false
+        if (isWifiTransportConnected) return true
+        return try {
+            val cm = getConnectivityManager()
+            val hasWifiNetwork = cm.allNetworks.any { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (hasWifiNetwork) {
+                true
+            } else {
+                val info = wifiManager.connectionInfo
+                info != null && info.networkId != -1
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Detecta si el teléfono está conectado a una red Wi-Fi local sin acceso a internet
+     * (patrón característico de los adaptadores inalámbricos de Android Auto / CarPlay
+     * como CAR-xxxx, donde Android mantiene los datos móviles 5G/4G para internet).
+     * Funciona incluso con la Ubicación (GPS) apagada.
+     */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun isConnectedToLocalCarLikeWifi(wifiManager: WifiManager = getWifiManager()): Boolean {
+        if (!wifiManager.isWifiEnabled) return false
+        return try {
+            val cm = getConnectivityManager()
+            val wifiNetworks = cm.allNetworks.mapNotNull { network ->
+                val caps = cm.getNetworkCapabilities(network)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) caps else null
+            }
+            if (wifiNetworks.isEmpty()) return false
+            wifiNetworks.any { caps ->
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @SuppressLint("MissingPermission")

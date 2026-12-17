@@ -20,7 +20,8 @@ class VehicleButtonController(
         activeVehicle: VehicleId,
         connectedVehicle: VehicleId?,
         connectingVehicle: VehicleId? = null,
-        connectingLabel: String? = null
+        connectingLabel: String? = null,
+        detectedNearbyVehicle: VehicleId? = null
     ) {
         renderSingle(
             vehicle = VehicleId.DS4,
@@ -29,7 +30,8 @@ class VehicleButtonController(
             isActive = activeVehicle == VehicleId.DS4,
             isConnected = connectedVehicle == VehicleId.DS4,
             isConnecting = connectingVehicle == VehicleId.DS4,
-            connectingLabel = connectingLabel
+            connectingLabel = connectingLabel,
+            isDetectedNearby = detectedNearbyVehicle == VehicleId.DS4
         )
         renderSingle(
             vehicle = VehicleId.PEUGEOT_3008,
@@ -38,7 +40,8 @@ class VehicleButtonController(
             isActive = activeVehicle == VehicleId.PEUGEOT_3008,
             isConnected = connectedVehicle == VehicleId.PEUGEOT_3008,
             isConnecting = connectingVehicle == VehicleId.PEUGEOT_3008,
-            connectingLabel = connectingLabel
+            connectingLabel = connectingLabel,
+            isDetectedNearby = detectedNearbyVehicle == VehicleId.PEUGEOT_3008
         )
     }
 
@@ -49,7 +52,8 @@ class VehicleButtonController(
         isActive: Boolean,
         isConnected: Boolean,
         isConnecting: Boolean,
-        connectingLabel: String?
+        connectingLabel: String?,
+        isDetectedNearby: Boolean
     ) {
         val density = context.resources.displayMetrics.density
         when {
@@ -70,6 +74,14 @@ class VehicleButtonController(
                 button.elevation = 12f * density
                 startPulse(button)
                 label.text = connectingLabel?.takeIf { it.isNotBlank() } ?: "${vehicle.shortLabel} · ..."
+                label.setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
+            }
+            isDetectedNearby && isActive -> {
+                stopPulse(button)
+                button.setBackgroundResource(R.drawable.bg_vehicle_ring_active)
+                button.alpha = 1.0f
+                button.elevation = 12f * density
+                label.text = "${vehicle.shortLabel} · Detectado"
                 label.setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
             }
             isActive -> {

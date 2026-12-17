@@ -76,20 +76,25 @@ class CarConnectionManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    fun isWifiTransportActive(wifiManager: WifiManager = getWifiManager()): Boolean {
-        if (!wifiManager.isWifiEnabled) return false
-        if (isWifiTransportConnected) return true
+    private fun hasLiveWifiTransport(): Boolean {
         return try {
             val cm = getConnectivityManager()
-            val hasWifiNetwork = cm.allNetworks.any { network ->
+            cm.allNetworks.any { network ->
                 cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             }
-            if (hasWifiNetwork) {
-                true
-            } else {
-                val info = wifiManager.connectionInfo
-                info != null && info.networkId != -1
-            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun isWifiTransportActive(wifiManager: WifiManager = getWifiManager()): Boolean {
+        if (!wifiManager.isWifiEnabled) return false
+        if (hasLiveWifiTransport()) return true
+        return try {
+            val info = wifiManager.connectionInfo
+            info != null && info.networkId != -1
         } catch (_: Exception) {
             false
         }
@@ -124,7 +129,11 @@ class CarConnectionManager(private val context: Context) {
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun getCurrentWifiSsid(wifiManager: WifiManager = getWifiManager()): String? {
-        if (!wifiManager.isWifiEnabled) return null
+        if (!wifiManager.isWifiEnabled || !hasLiveWifiTransport()) {
+            isWifiTransportConnected = false
+            currentCallbackWifiSsid = null
+            if (!wifiManager.isWifiEnabled) return null
+        }
         val fromCallback = if (isWifiTransportConnected) currentCallbackWifiSsid else null
         val fromManager = try {
             cleanSsid(wifiManager.connectionInfo?.ssid)
@@ -138,6 +147,86 @@ class CarConnectionManager(private val context: Context) {
         if (!wifiManager.isWifiEnabled || targetSsid.isBlank()) return false
         val current = getCurrentWifiSsid(wifiManager) ?: return false
         return current.equals(targetSsid.trim(), ignoreCase = true)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun areAudioBluetoothProfilesDisconnected(btAdapter: BluetoothAdapter): Boolean {
+        val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasBtPerm || !btAdapter.isEnabled) return true
+        return try {
+            val a2dpState = btAdapter.getProfileConnectionState(BluetoothProfile.A2DP)
+            val headsetState = btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET)
+            a2dpState == BluetoothProfile.STATE_DISCONNECTED &&
+                headsetState == BluetoothProfile.STATE_DISCONNECTED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun findConnectedBluetoothVehicle(
+        btAdapter: BluetoothAdapter,
+        profileManager: VehicleProfileManager
+    ): Pair<VehicleId, String>? {
+        val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasBtPerm || !btAdapter.isEnabled) return null
+        if (areAudioBluetoothProfilesDisconnected(btAdapter)) return null
+
+        for (profile in listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)) {
+            val matched = findVehicleOnProfile(btAdapter, profile, profileManager)
+            if (matched != null) return matched
+        }
+        return null
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun findVehicleOnProfile(
+        btAdapter: BluetoothAdapter,
+        profile: Int,
+        profileManager: VehicleProfileManager
+    ): Pair<VehicleId, String>? {
+        val deferred = CompletableDeferred<Pair<VehicleId, String>?>()
+        val registered = try {
+            btAdapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(prof: Int, proxy: BluetoothProfile?) {
+                    val found = try {
+                        var result: Pair<VehicleId, String>? = null
+                        val devices = proxy?.connectedDevices.orEmpty()
+                        for (dev in devices) {
+                            val matched = profileManager.matchByBluetooth(dev.address, dev.name)
+                            if (matched != null) {
+                                val label = dev.name?.takeIf { it.isNotBlank() } ?: dev.address
+                                result = matched to label
+                                break
+                            }
+                        }
+                        result
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        if (proxy != null) {
+                            try {
+                                btAdapter.closeProfileProxy(prof, proxy)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    if (!deferred.isCompleted) deferred.complete(found)
+                }
+
+                override fun onServiceDisconnected(prof: Int) {
+                    if (!deferred.isCompleted) deferred.complete(null)
+                }
+            }, profile)
+        } catch (_: Exception) {
+            false
+        }
+        if (!registered) return null
+        return withTimeoutOrNull(1500L) { deferred.await() }
     }
 
     @SuppressLint("MissingPermission")
@@ -178,7 +267,7 @@ class CarConnectionManager(private val context: Context) {
                             }
                         }
                     }
-                    deferred.complete(found)
+                    if (!deferred.isCompleted) deferred.complete(found)
                 }
 
                 override fun onServiceDisconnected(prof: Int) {

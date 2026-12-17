@@ -508,6 +508,7 @@
 
         <!-- TARJETA DESPLEGABLE 1: FUENTE DE MÚSICA -->
         <LinearLayout
+            android:id="@+id/cardMusicSection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
@@ -586,7 +587,7 @@
                     android:id="@+id/tvQuickMusicHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Toca una app o carpeta para elegirla · Toca de nuevo la app marcada (✓) para elegir playlist (mantén pulsado para quitar)"
+                    android:text="Toca una app para elegirla y desplegar sus playlists · Mantén pulsado para quitar"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
 
@@ -705,7 +706,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="5dp"
                         android:background="@drawable/bg_input"
-                        android:hint="Vacío = abrir la app normal"
+                        android:hint="Vacío = abrir normal (o Compartir → AutoCoche)"
                         android:inputType="textUri"
                         android:minHeight="48dp"
                         android:paddingStart="14dp"
@@ -811,6 +812,7 @@
 
         <!-- TARJETA DESPLEGABLE 2: CONEXIÓN DEL COCHE -->
         <LinearLayout
+            android:id="@+id/cardCarConfigSection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -1227,6 +1229,7 @@
 
         <!-- TARJETA DESPLEGABLE 3: COPIA DE SEGURIDAD -->
         <LinearLayout
+            android:id="@+id/cardBackupSection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -1373,7 +1376,7 @@
             android:paddingTop="6dp"
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
-            android:text="AutoCoche v1.14 · Toca para buscar actualización"
+            android:text="AutoCoche v1.16 · Toca para buscar actualización"
             android:textColor="#64748B"
             android:textSize="11sp" />
 

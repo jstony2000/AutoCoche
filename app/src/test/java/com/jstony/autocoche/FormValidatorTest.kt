@@ -27,10 +27,14 @@ class FormValidatorTest {
     }
 
     @Test
-    fun `validatePlaylistUrl allows empty and valid urls and deep links`() {
+    fun `validatePlaylistUrl allows empty and valid urls and deep links and search targets`() {
         assertNull(FormValidator.validatePlaylistUrl(""))
         assertNull(FormValidator.validatePlaylistUrl("https://open.spotify.com/playlist/123"))
         assertNull(FormValidator.validatePlaylistUrl("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"))
+        assertNull(FormValidator.validatePlaylistUrl("search:Descargado"))
+        assertNull(FormValidator.validatePlaylistUrl("search:Canciones que me gustan"))
+        assertNotNull(FormValidator.validatePlaylistUrl("search:"))
+        assertNotNull(FormValidator.validatePlaylistUrl("search:   "))
         assertNotNull(FormValidator.validatePlaylistUrl("not a url"))
         assertNotNull(FormValidator.validatePlaylistUrl("https://example.com/with space"))
     }

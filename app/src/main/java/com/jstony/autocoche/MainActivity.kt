@@ -206,6 +206,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSelectedDevice: TextView
     private lateinit var tvBluetoothError: TextView
     private lateinit var btnPickDevice: Button
+    private lateinit var btnConnModeWifi: MaterialButton
+    private lateinit var btnConnModeUsb: MaterialButton
+    private lateinit var panelWifiConfig: LinearLayout
+    private lateinit var panelUsbConfigInfo: LinearLayout
     private lateinit var btnPickWifi: Button
     private lateinit var btnSaveWifiSystem: Button
     private lateinit var tvWifiSavedStatus: TextView
@@ -634,6 +638,10 @@ class MainActivity : AppCompatActivity() {
         tvSelectedDevice = findViewById(R.id.tvSelectedDevice)
         tvBluetoothError = findViewById(R.id.tvBluetoothError)
         btnPickDevice = findViewById(R.id.btnPickDevice)
+        btnConnModeWifi = findViewById(R.id.btnConnModeWifi)
+        btnConnModeUsb = findViewById(R.id.btnConnModeUsb)
+        panelWifiConfig = findViewById(R.id.panelWifiConfig)
+        panelUsbConfigInfo = findViewById(R.id.panelUsbConfigInfo)
         btnPickWifi = findViewById(R.id.btnPickWifi)
         btnSaveWifiSystem = findViewById(R.id.btnSaveWifiSystem)
         tvWifiSavedStatus = findViewById(R.id.tvWifiSavedStatus)
@@ -936,11 +944,35 @@ class MainActivity : AppCompatActivity() {
             isBindingProfileFields = false
         }
         clearCarFormErrors()
-        validateWifiPasswordField()
-        if (profile.wifiSsid.isNotBlank()) {
-            validateWifiSsidField(allowEmpty = true)
+        updateConnectionModeUi(profile)
+        if (profile.requiresWifi) {
+            validateWifiPasswordField()
+            if (profile.wifiSsid.isNotBlank()) {
+                validateWifiSsidField(allowEmpty = true)
+            }
         }
         updateWifiSavedStatusUi()
+    }
+
+    private fun updateConnectionModeUi(profile: VehicleProfile) {
+        val selectedBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_blue))
+        val idleBg = ColorStateList.valueOf(android.graphics.Color.parseColor("#1E293B"))
+        val selectedTxt = android.graphics.Color.WHITE
+        val idleTxt = android.graphics.Color.parseColor("#CBD5E1")
+
+        val isWifi = profile.requiresWifi
+        btnConnModeWifi.backgroundTintList = if (isWifi) selectedBg else idleBg
+        btnConnModeWifi.setTextColor(if (isWifi) selectedTxt else idleTxt)
+        btnConnModeUsb.backgroundTintList = if (!isWifi) selectedBg else idleBg
+        btnConnModeUsb.setTextColor(if (!isWifi) selectedTxt else idleTxt)
+
+        panelWifiConfig.visibility = if (isWifi) View.VISIBLE else View.GONE
+        panelUsbConfigInfo.visibility = if (isWifi) View.GONE else View.VISIBLE
+
+        if (!isWifi) {
+            applyInputError(etWifiSsid, tvWifiSsidError, null)
+            applyInputError(etWifiPass, tvWifiPassError, null)
+        }
     }
 
     private fun applyInputError(input: EditText, errorView: TextView, errorMsg: String?) {
@@ -989,6 +1021,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateCarConfigSummary(profile: VehicleProfile) {
+        if (!profile.requiresWifi) {
+            tvCarConfigSummary.text = if (profile.hasBluetooth) {
+                "BT: ${profile.btDeviceName.ifBlank { profile.btDeviceMac }} · BT / USB"
+            } else {
+                "BT / USB (sin Wi-Fi) · Falta Bluetooth"
+            }
+            return
+        }
         val passErr = FormValidator.validateWifiPassword(profile.wifiPass)
         val ssidErr = if (profile.wifiSsid.isNotBlank()) FormValidator.validateWifiSsid(profile.wifiSsid) else null
         tvCarConfigSummary.text = when {
@@ -1351,7 +1391,13 @@ class MainActivity : AppCompatActivity() {
         if (suppressAutoConnectForShare) return
         if (!prefs.getBoolean(KEY_AUTO_CONNECT_ON_OPEN, true)) return
         val vehicle = vehicleProfileManager.getActiveVehicle()
-        if (connectedBluetoothVehicle == vehicle && connectedWifiVehicle == vehicle) return
+        val profile = vehicleProfileManager.getProfile(vehicle)
+        val alreadyConnected = if (profile.requiresWifi) {
+            connectedBluetoothVehicle == vehicle && connectedWifiVehicle == vehicle
+        } else {
+            connectedBluetoothVehicle == vehicle
+        }
+        if (alreadyConnected) return
         if (!canAutoStartVehicleFlow(vehicle, respectManualSelectionCooldown = false)) return
         lastAutoTriggeredVehicle = vehicle
         lastAutoTriggeredAtMs = SystemClock.elapsedRealtime()
@@ -1544,7 +1590,7 @@ class MainActivity : AppCompatActivity() {
                     tvStatus.text = "Primero elige el dispositivo Bluetooth de tu ${vehicle.displayName}."
                     showPairedDevicesPicker(vehicle = vehicle, startAfterPick = true)
                 }
-                !profile.hasWifi -> {
+                profile.requiresWifi && !profile.hasWifi -> {
                     tvStatus.text = "Primero elige o escribe la red Wi-Fi concreta de tu ${vehicle.displayName}."
                     showWifiNetworksPicker(vehicle = vehicle, startAfterPick = true)
                 }
@@ -1560,7 +1606,15 @@ class MainActivity : AppCompatActivity() {
         btnVehicle3008.setOnClickListener { onVehicleButtonClicked(VehicleId.PEUGEOT_3008) }
         btnEnableLocation.setOnClickListener { openLocationSettings() }
         pillWifi.setOnClickListener {
-            if (!isLocationEnabled() && getWifiManager().isWifiEnabled) {
+            val activeProfile = vehicleProfileManager.getActiveProfile()
+            if (!activeProfile.requiresWifi) {
+                toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+                Toast.makeText(
+                    this,
+                    "${activeProfile.id.displayName} usa Bluetooth / USB (sin Wi-Fi). Puedes cambiarlo aquí si instalas un adaptador.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else if (!isLocationEnabled() && getWifiManager().isWifiEnabled) {
                 openLocationSettings()
             } else {
                 openQuickWifiPanel()
@@ -1644,6 +1698,26 @@ class MainActivity : AppCompatActivity() {
             ensurePermissionsAndRun {
                 showPairedDevicesPicker(vehicle = active, startAfterPick = false)
             }
+        }
+
+        btnConnModeWifi.setOnClickListener {
+            val active = vehicleProfileManager.getActiveVehicle()
+            vehicleProfileManager.saveConnectionMode(active, VehicleConnectionMode.WIFI_ADAPTER)
+            bindActiveVehicleFields()
+            evaluateWifiVehicleConnection(triggerAutoFlow = false)
+            refreshHardwarePills()
+            updateVehicleButtonsUi()
+            tvStatus.text = "${active.displayName}: modo BT + Wi-Fi."
+        }
+
+        btnConnModeUsb.setOnClickListener {
+            val active = vehicleProfileManager.getActiveVehicle()
+            vehicleProfileManager.saveConnectionMode(active, VehicleConnectionMode.BT_OR_USB)
+            bindActiveVehicleFields()
+            evaluateWifiVehicleConnection(triggerAutoFlow = false)
+            refreshHardwarePills()
+            updateVehicleButtonsUi()
+            tvStatus.text = "${active.displayName}: modo BT / USB (sin Wi-Fi)."
         }
 
         btnPickWifi.setOnClickListener {
@@ -2009,7 +2083,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun flushEditableFieldsSync() {
         try {
-            val active = vehicleProfileManager.getActiveVehicle()
+            val activeProfile = vehicleProfileManager.getActiveProfile()
+            val active = activeProfile.id
             val ssid = etWifiSsid.text?.toString()?.trim() ?: ""
             val pass = etWifiPass.text?.toString() ?: VehicleProfileManager.DEFAULT_WIFI_PASS
             val playlist = etPlaylistUrl.text?.toString()?.trim() ?: ""
@@ -2022,7 +2097,9 @@ class MainActivity : AppCompatActivity() {
                     .firstOrNull { (it.appPkg == activePkg || it.appPkg.isBlank()) && it.url == playlist }
                     ?.name ?: ""
             }
-            vehicleProfileManager.saveWifi(active, ssid, pass, sync = true)
+            if (activeProfile.requiresWifi) {
+                vehicleProfileManager.saveWifi(active, ssid, pass, sync = true)
+            }
             prefs.edit()
                 .putString(KEY_PLAYLIST_URL, playlist)
                 .putString(KEY_PLAYLIST_NAME, playlistName)
@@ -2033,7 +2110,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybeAutoDetectCarWifi() {
-        val active = vehicleProfileManager.getActiveVehicle()
+        val activeProfile = vehicleProfileManager.getActiveProfile()
+        if (!activeProfile.requiresWifi) return
+        val active = activeProfile.id
         if (getConfiguredWifiSsid(active).isNotBlank()) return
         val wifiManager = getWifiManager()
         val current = getCurrentWifiSsid(wifiManager) ?: return
@@ -4173,6 +4252,14 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(this, if (btOn) R.color.accent_green else R.color.text_muted)
         )
 
+        val activeProfile = vehicleProfileManager.getActiveProfile()
+        if (!activeProfile.requiresWifi) {
+            btnEnableLocation.visibility = View.GONE
+            pillWifi.text = "Modo BT / USB"
+            pillWifi.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+            return
+        }
+
         val configuredSsid = getConfiguredWifiSsid()
         val currentSsid = if (wifiOn) getCurrentWifiSsid(wifiManager) else null
         val locationOn = isLocationEnabled()
@@ -4356,8 +4443,9 @@ class MainActivity : AppCompatActivity() {
                 tvStatus.text = "Bluetooth guardado para ${vehicle.displayName}: $name"
                 updateVehicleButtonsUi()
                 if (startAfterPick) {
+                    val updatedProfile = vehicleProfileManager.getProfile(vehicle)
                     val wifiSsid = getConfiguredWifiSsid(vehicle)
-                    if (wifiSsid.isBlank()) {
+                    if (updatedProfile.requiresWifi && wifiSsid.isBlank()) {
                         tvStatus.text = "Ahora elige o escribe la red Wi-Fi concreta de ${vehicle.displayName}."
                         showWifiNetworksPicker(vehicle = vehicle, startAfterPick = true)
                     } else {
@@ -4375,6 +4463,7 @@ class MainActivity : AppCompatActivity() {
     @Suppress("DEPRECATION")
     private fun startFullCarSequence(vehicle: VehicleId = vehicleProfileManager.getActiveVehicle()) {
         val profile = vehicleProfileManager.getProfile(vehicle)
+        val requiresWifi = profile.requiresWifi
         val targetMac = profile.btDeviceMac
         val targetName = profile.btDeviceName.ifBlank { targetMac }
         val wifiSsid = getConfiguredWifiSsid(vehicle)
@@ -4400,31 +4489,33 @@ class MainActivity : AppCompatActivity() {
             tvBluetoothError.visibility = View.GONE
         }
 
-        if (wifiSsid.isBlank()) {
-            applyInputError(etWifiSsid, tvWifiSsidError, FormValidator.validateWifiSsid(wifiSsid))
-            tvStatus.text = "Falta indicar la red Wi-Fi concreta de tu ${vehicle.displayName}."
-            showWifiNetworksPicker(vehicle = vehicle, startAfterPick = true)
-            return
-        }
+        if (requiresWifi) {
+            if (wifiSsid.isBlank()) {
+                applyInputError(etWifiSsid, tvWifiSsidError, FormValidator.validateWifiSsid(wifiSsid))
+                tvStatus.text = "Falta indicar la red Wi-Fi concreta de tu ${vehicle.displayName}."
+                showWifiNetworksPicker(vehicle = vehicle, startAfterPick = true)
+                return
+            }
 
-        val ssidErr = FormValidator.validateWifiSsid(wifiSsid)
-        if (ssidErr != null) {
-            switchActiveVehicle(vehicle)
-            toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
-            applyInputError(etWifiSsid, tvWifiSsidError, ssidErr)
-            etWifiSsid.requestFocus()
-            tvStatus.text = "⚠️ $ssidErr"
-            return
-        }
+            val ssidErr = FormValidator.validateWifiSsid(wifiSsid)
+            if (ssidErr != null) {
+                switchActiveVehicle(vehicle)
+                toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+                applyInputError(etWifiSsid, tvWifiSsidError, ssidErr)
+                etWifiSsid.requestFocus()
+                tvStatus.text = "⚠️ $ssidErr"
+                return
+            }
 
-        val passErr = FormValidator.validateWifiPassword(wifiPass)
-        if (passErr != null) {
-            switchActiveVehicle(vehicle)
-            toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
-            applyInputError(etWifiPass, tvWifiPassError, passErr)
-            etWifiPass.requestFocus()
-            tvStatus.text = "⚠️ $passErr"
-            return
+            val passErr = FormValidator.validateWifiPassword(wifiPass)
+            if (passErr != null) {
+                switchActiveVehicle(vehicle)
+                toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+                applyInputError(etWifiPass, tvWifiPassError, passErr)
+                etWifiPass.requestFocus()
+                tvStatus.text = "⚠️ $passErr"
+                return
+            }
         }
 
         if (musicMode == MODE_APP) {
@@ -4452,37 +4543,43 @@ class MainActivity : AppCompatActivity() {
             try {
                 setRunningUi(
                     vehicle = vehicle,
-                    badge = "1/4 BT+WiFi",
-                    status = "1/4 [${vehicle.displayName}] Encendiendo Bluetooth y Wi-Fi..."
+                    badge = if (requiresWifi) "1/4 BT+WiFi" else "1/3 BT",
+                    status = if (requiresWifi) {
+                        "1/4 [${vehicle.displayName}] Encendiendo Bluetooth y Wi-Fi..."
+                    } else {
+                        "1/3 [${vehicle.displayName}] Encendiendo Bluetooth..."
+                    }
                 )
 
-                // 1. Encender Wi-Fi y ESPERAR hasta que esté realmente activo
                 val wifiManager = getWifiManager()
-                if (!wifiManager.isWifiEnabled) {
-                    val wifiOk = try {
-                        wifiManager.setWifiEnabled(true)
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!wifiOk) {
-                        tvStatus.text = "1/4 [${vehicle.displayName}] Activa el Wi-Fi en el panel para continuar..."
-                        openQuickWifiPanel()
-                        repeat(50) {
-                            if (wifiManager.isWifiEnabled) return@repeat
-                            delay(300)
+                if (requiresWifi) {
+                    // 1. Encender Wi-Fi y ESPERAR hasta que esté realmente activo
+                    if (!wifiManager.isWifiEnabled) {
+                        val wifiOk = try {
+                            wifiManager.setWifiEnabled(true)
+                        } catch (_: Exception) {
+                            false
                         }
-                    } else {
-                        repeat(16) {
-                            if (wifiManager.isWifiEnabled) return@repeat
-                            delay(250)
+                        if (!wifiOk) {
+                            tvStatus.text = "1/4 [${vehicle.displayName}] Activa el Wi-Fi en el panel para continuar..."
+                            openQuickWifiPanel()
+                            repeat(50) {
+                                if (wifiManager.isWifiEnabled) return@repeat
+                                delay(300)
+                            }
+                        } else {
+                            repeat(16) {
+                                if (wifiManager.isWifiEnabled) return@repeat
+                                delay(250)
+                            }
                         }
                     }
-                }
-                refreshHardwarePills()
+                    refreshHardwarePills()
 
-                if (!wifiManager.isWifiEnabled) {
-                    resetVehicleButtonsAfterFlow("Wi-Fi sigue apagado. Actívalo y vuelve a tocar ${vehicle.shortLabel}.")
-                    return@launch
+                    if (!wifiManager.isWifiEnabled) {
+                        resetVehicleButtonsAfterFlow("Wi-Fi sigue apagado. Actívalo y vuelve a tocar ${vehicle.shortLabel}.")
+                        return@launch
+                    }
                 }
 
                 // 2. Encender Bluetooth y ESPERAR hasta que esté realmente activo
@@ -4512,11 +4609,15 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                // 3. Conectar Bluetooth del coche Y SIEMPRE conectar y verificar su red Wi-Fi concreta
+                // 3. Conectar Bluetooth del coche (y Wi-Fi solo si el vehículo usa adaptador inalámbrico)
                 setRunningUi(
                     vehicle = vehicle,
-                    badge = "2/4 BT+WiFi",
-                    status = "2/4 [${vehicle.displayName}] Conectando Bluetooth ($targetName) y Wi-Fi ($wifiSsid)..."
+                    badge = if (requiresWifi) "2/4 BT+WiFi" else "2/3 BT",
+                    status = if (requiresWifi) {
+                        "2/4 [${vehicle.displayName}] Conectando Bluetooth ($targetName) y Wi-Fi ($wifiSsid)..."
+                    } else {
+                        "2/3 [${vehicle.displayName}] Conectando Bluetooth ($targetName)..."
+                    }
                 )
 
                 val device = btAdapter.bondedDevices?.firstOrNull {
@@ -4537,57 +4638,81 @@ class MainActivity : AppCompatActivity() {
                     connectedBluetoothVehicle = vehicle
                     updateVehicleButtonsUi()
                 }
-
-                tvStatus.text = if (btConnected) {
-                    "2/4 [${vehicle.displayName}] BT conectado ✓ · Conectando a Wi-Fi '$wifiSsid'..."
-                } else {
-                    "2/4 [${vehicle.displayName}] BT solicitado · Conectando a Wi-Fi '$wifiSsid'..."
-                }
-                val wifiConnected = ensureCarWifiConnected(
-                    vehicle = vehicle,
-                    wifiManager = wifiManager,
-                    ssid = wifiSsid,
-                    password = wifiPass
-                )
-                if (wifiConnected) {
-                    connectedWifiVehicle = vehicle
-                    updateVehicleButtonsUi()
-                }
                 refreshHardwarePills()
 
-                if (!wifiConnected) {
-                    val locationOn = isLocationEnabled()
-                    val finalMsg = if (!locationOn) {
-                        "⚠️ [${vehicle.displayName}] No se detectó conexión a la Wi-Fi '$wifiSsid'. Conéctate a '$wifiSsid' en Wi-Fi o activa Ubicación."
-                    } else {
-                        "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'."
-                    }
-                    resetVehicleButtonsAfterFlow(finalMsg)
-                    return@launch
-                }
-
-                // 4. Esperar a que el adaptador levante Android Auto
-                val verifiedSsidLabel = getCurrentWifiSsid(wifiManager) ?: "$wifiSsid*"
+                val verifiedTransportSummary: String
                 val targetLabel = if (musicMode == MODE_FOLDER) folderName else musicAppName
-                for (sec in delaySec downTo 1) {
-                    setRunningUi(
+                if (requiresWifi) {
+                    tvStatus.text = if (btConnected) {
+                        "2/4 [${vehicle.displayName}] BT conectado ✓ · Conectando a Wi-Fi '$wifiSsid'..."
+                    } else {
+                        "2/4 [${vehicle.displayName}] BT solicitado · Conectando a Wi-Fi '$wifiSsid'..."
+                    }
+                    val wifiConnected = ensureCarWifiConnected(
                         vehicle = vehicle,
-                        badge = "⏳ ${sec}s",
-                        status = "3/4 [${vehicle.displayName}] BT ($targetName) + Wi-Fi ($verifiedSsidLabel) ✓ · $targetLabel en ${sec}s..."
+                        wifiManager = wifiManager,
+                        ssid = wifiSsid,
+                        password = wifiPass
                     )
-                    delay(1000)
+                    if (wifiConnected) {
+                        connectedWifiVehicle = vehicle
+                        updateVehicleButtonsUi()
+                    }
+                    refreshHardwarePills()
+
+                    if (!wifiConnected) {
+                        val locationOn = isLocationEnabled()
+                        val finalMsg = if (!locationOn) {
+                            "⚠️ [${vehicle.displayName}] No se detectó conexión a la Wi-Fi '$wifiSsid'. Conéctate a '$wifiSsid' en Wi-Fi o activa Ubicación."
+                        } else {
+                            "⚠️ [${vehicle.displayName}] BT conectado, pero no se pudo conectar a la Wi-Fi '$wifiSsid'."
+                        }
+                        resetVehicleButtonsAfterFlow(finalMsg)
+                        return@launch
+                    }
+
+                    val verifiedSsidLabel = getCurrentWifiSsid(wifiManager) ?: "$wifiSsid*"
+                    verifiedTransportSummary = "BT ($targetName) + Wi-Fi ($verifiedSsidLabel)"
+                    for (sec in delaySec downTo 1) {
+                        setRunningUi(
+                            vehicle = vehicle,
+                            badge = "⏳ ${sec}s",
+                            status = "3/4 [${vehicle.displayName}] $verifiedTransportSummary ✓ · $targetLabel en ${sec}s..."
+                        )
+                        delay(1000)
+                    }
+                } else {
+                    verifiedTransportSummary = "BT ($targetName)"
+                    val btStatusMark = if (btConnected) "$verifiedTransportSummary ✓" else verifiedTransportSummary
+                    for (sec in delaySec downTo 1) {
+                        setRunningUi(
+                            vehicle = vehicle,
+                            badge = "⏳ ${sec}s",
+                            status = "2/3 [${vehicle.displayName}] $btStatusMark · $targetLabel en ${sec}s..."
+                        )
+                        delay(1000)
+                    }
                 }
 
-                // 5. Lanzar música (instancia compartida MusicPlayerService o App elegida)
+                // 4. Lanzar música (instancia compartida MusicPlayerService o App elegida)
+                val finalStepPrefix = if (requiresWifi) "4/4" else "3/3"
                 if (musicMode == MODE_FOLDER && !folderUri.isNullOrBlank()) {
-                    setRunningUi(vehicle, "📁 Sonando...", "4/4 [${vehicle.displayName}] Reproduciendo '$folderName'...")
+                    setRunningUi(
+                        vehicle,
+                        "📁 Sonando...",
+                        "$finalStepPrefix [${vehicle.displayName}] Reproduciendo '$folderName'..."
+                    )
                     startLocalFolderPlayback(folderUri, folderName)
                     delay(800)
                     lastFlowCompletedVehicle = vehicle
                     lastFlowCompletedAtMs = SystemClock.elapsedRealtime()
-                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) · '$folderName'.")
+                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: $verifiedTransportSummary · '$folderName'.")
                 } else {
-                    setRunningUi(vehicle, "🎵 Abriendo...", "4/4 [${vehicle.displayName}] Iniciando $musicAppName...")
+                    setRunningUi(
+                        vehicle,
+                        "🎵 Abriendo...",
+                        "$finalStepPrefix [${vehicle.displayName}] Iniciando $musicAppName..."
+                    )
                     val launched = launchMusicApp(musicAppPkg, playlistUrl)
                     if (!launched) {
                         resetVehicleButtonsAfterFlow("No se encontró '$musicAppName' instalada en el móvil.")
@@ -4600,7 +4725,7 @@ class MainActivity : AppCompatActivity() {
 
                     lastFlowCompletedVehicle = vehicle
                     lastFlowCompletedAtMs = SystemClock.elapsedRealtime()
-                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: BT ($targetName) + Wi-Fi ($verifiedSsidLabel) y $musicAppName.")
+                    resetVehicleButtonsAfterFlow("✅ ${vehicle.displayName} listo: $verifiedTransportSummary y $musicAppName.")
                 }
             } catch (_: CancellationException) {
                 resetVehicleButtonsAfterFlow("Secuencia cancelada.")

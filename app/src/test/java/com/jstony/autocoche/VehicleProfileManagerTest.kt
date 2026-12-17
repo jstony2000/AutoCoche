@@ -104,4 +104,61 @@ class VehicleProfileManagerTest {
         assertNull(none)
         assertTrue(manager.hasAnyConfiguredIdentifier())
     }
+
+    @Test
+    fun `DS4 defaults to WIFI_ADAPTER while Peugeot 3008 without Wi-Fi defaults to BT_OR_USB and isConfigured with Bluetooth alone`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+
+        assertEquals(VehicleConnectionMode.WIFI_ADAPTER, manager.getConnectionMode(VehicleId.DS4))
+        assertEquals(VehicleConnectionMode.BT_OR_USB, manager.getConnectionMode(VehicleId.PEUGEOT_3008))
+
+        manager.saveBluetooth(VehicleId.DS4, "AA:BB:CC:DD:EE:01", "CarLink-DS4")
+        val ds4OnlyBt = manager.getProfile(VehicleId.DS4)
+        assertTrue(ds4OnlyBt.requiresWifi)
+        assertFalse(ds4OnlyBt.isConfigured)
+
+        manager.saveBluetooth(VehicleId.PEUGEOT_3008, "AA:BB:CC:DD:EE:02", "Peugeot-BT")
+        val p3008OnlyBt = manager.getProfile(VehicleId.PEUGEOT_3008)
+        assertFalse(p3008OnlyBt.requiresWifi)
+        assertTrue(p3008OnlyBt.isConfigured)
+    }
+
+    @Test
+    fun `Switching Peugeot 3008 to WIFI_ADAPTER requires Wi-Fi again and switching to BT_OR_USB excludes vehicle from Wi-Fi matching`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+
+        manager.saveBluetooth(VehicleId.PEUGEOT_3008, "AA:BB:CC:DD:EE:02", "Peugeot-BT")
+        assertTrue(manager.getProfile(VehicleId.PEUGEOT_3008).isConfigured)
+
+        manager.saveConnectionMode(VehicleId.PEUGEOT_3008, VehicleConnectionMode.WIFI_ADAPTER)
+        val pWifiMode = manager.getProfile(VehicleId.PEUGEOT_3008)
+        assertTrue(pWifiMode.requiresWifi)
+        assertFalse(pWifiMode.isConfigured)
+
+        manager.saveWifi(VehicleId.PEUGEOT_3008, "CAR-3008", "66668888", sync = true)
+        assertTrue(manager.getProfile(VehicleId.PEUGEOT_3008).isConfigured)
+        assertEquals(VehicleId.PEUGEOT_3008, manager.matchByWifi("CAR-3008"))
+        assertEquals(VehicleId.PEUGEOT_3008, manager.matchBestNearbyWifi(listOf("CAR-3008" to -55))?.first)
+
+        manager.saveConnectionMode(VehicleId.PEUGEOT_3008, VehicleConnectionMode.BT_OR_USB)
+        val backToBtUsb = manager.getProfile(VehicleId.PEUGEOT_3008)
+        assertFalse(backToBtUsb.requiresWifi)
+        assertTrue(backToBtUsb.isConfigured)
+        assertNull(manager.matchByWifi("CAR-3008"))
+        assertNull(manager.matchBestNearbyWifi(listOf("CAR-3008" to -55)))
+    }
+
+    @Test
+    fun `Legacy Peugeot 3008 with saved Wi-Fi SSID defaults to WIFI_ADAPTER unless explicitly set to BT_OR_USB`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+
+        manager.saveWifi(VehicleId.PEUGEOT_3008, "CAR-3008", "66668888", sync = true)
+        assertEquals(VehicleConnectionMode.WIFI_ADAPTER, manager.getConnectionMode(VehicleId.PEUGEOT_3008))
+
+        manager.saveConnectionMode(VehicleId.PEUGEOT_3008, VehicleConnectionMode.BT_OR_USB)
+        assertEquals(VehicleConnectionMode.BT_OR_USB, manager.getConnectionMode(VehicleId.PEUGEOT_3008))
+    }
 }

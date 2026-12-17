@@ -18,6 +18,24 @@ enum class VehicleId(
     }
 }
 
+enum class VehicleConnectionMode(
+    val key: String,
+    val label: String
+) {
+    WIFI_ADAPTER(key = "wifi", label = "BT + Wi-Fi"),
+    BT_OR_USB(key = "bt_usb", label = "BT / USB (sin Wi-Fi)");
+
+    companion object {
+        fun fromKey(raw: String?, defaultMode: VehicleConnectionMode): VehicleConnectionMode {
+            return when (raw?.trim()?.lowercase()) {
+                "wifi" -> WIFI_ADAPTER
+                "bt_usb", "usb" -> BT_OR_USB
+                else -> defaultMode
+            }
+        }
+    }
+}
+
 data class VehicleProfile(
     val id: VehicleId,
     val btDeviceName: String,
@@ -25,11 +43,13 @@ data class VehicleProfile(
     val wifiSsid: String,
     val wifiPass: String,
     val wifiSavedSsid: String,
-    val wifiSavedPass: String
+    val wifiSavedPass: String,
+    val connectionMode: VehicleConnectionMode = VehicleConnectionMode.WIFI_ADAPTER
 ) {
     val hasBluetooth: Boolean get() = btDeviceMac.isNotBlank()
     val hasWifi: Boolean get() = wifiSsid.isNotBlank()
-    val isConfigured: Boolean get() = hasBluetooth && hasWifi
+    val requiresWifi: Boolean get() = connectionMode == VehicleConnectionMode.WIFI_ADAPTER
+    val isConfigured: Boolean get() = if (requiresWifi) (hasBluetooth && hasWifi) else hasBluetooth
 }
 
 class VehicleProfileManager(private val prefs: SharedPreferences) {
@@ -52,6 +72,7 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
         private const val FIELD_WIFI_PASS = "wifi_pass"
         private const val FIELD_WIFI_SAVED_SSID = "wifi_saved_ssid"
         private const val FIELD_WIFI_SAVED_PASS = "wifi_saved_pass"
+        private const val FIELD_CONNECTION_MODE = "connection_mode"
 
         const val DEFAULT_WIFI_PASS = "66668888"
     }
@@ -107,6 +128,26 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_ACTIVE_VEHICLE, vehicle.key).apply()
     }
 
+    fun getConnectionMode(vehicle: VehicleId): VehicleConnectionMode {
+        val saved = prefs.getString(keyFor(vehicle, FIELD_CONNECTION_MODE), null)
+        val hasSavedWifi = !prefs.getString(keyFor(vehicle, FIELD_WIFI_SSID), "")?.trim().isNullOrEmpty()
+        val defaultMode = when (vehicle) {
+            VehicleId.DS4 -> VehicleConnectionMode.WIFI_ADAPTER
+            VehicleId.PEUGEOT_3008 -> {
+                if (hasSavedWifi) VehicleConnectionMode.WIFI_ADAPTER else VehicleConnectionMode.BT_OR_USB
+            }
+        }
+        return if (!saved.isNullOrBlank()) {
+            VehicleConnectionMode.fromKey(saved, defaultMode)
+        } else {
+            defaultMode
+        }
+    }
+
+    fun saveConnectionMode(vehicle: VehicleId, mode: VehicleConnectionMode) {
+        prefs.edit().putString(keyFor(vehicle, FIELD_CONNECTION_MODE), mode.key).apply()
+    }
+
     fun getProfile(vehicle: VehicleId): VehicleProfile {
         return VehicleProfile(
             id = vehicle,
@@ -115,7 +156,8 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
             wifiSsid = prefs.getString(keyFor(vehicle, FIELD_WIFI_SSID), "")?.trim().orEmpty(),
             wifiPass = prefs.getString(keyFor(vehicle, FIELD_WIFI_PASS), DEFAULT_WIFI_PASS) ?: DEFAULT_WIFI_PASS,
             wifiSavedSsid = prefs.getString(keyFor(vehicle, FIELD_WIFI_SAVED_SSID), "")?.trim().orEmpty(),
-            wifiSavedPass = prefs.getString(keyFor(vehicle, FIELD_WIFI_SAVED_PASS), "") ?: ""
+            wifiSavedPass = prefs.getString(keyFor(vehicle, FIELD_WIFI_SAVED_PASS), "") ?: "",
+            connectionMode = getConnectionMode(vehicle)
         )
     }
 
@@ -181,6 +223,7 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
 
     /**
      * Identifica qué vehículo coincide con una red Wi-Fi activa.
+     * Solo tiene en cuenta vehículos en modo Adaptador Wi-Fi.
      */
     fun matchByWifi(ssid: String?): VehicleId? {
         val cleanSsid = ssid?.trim().orEmpty()
@@ -188,18 +231,22 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
         return VehicleId.entries
             .map { getProfile(it) }
             .firstOrNull {
-                it.wifiSsid.isNotBlank() && it.wifiSsid.equals(cleanSsid, ignoreCase = true)
+                it.requiresWifi &&
+                    it.wifiSsid.isNotBlank() &&
+                    it.wifiSsid.equals(cleanSsid, ignoreCase = true)
             }?.id
     }
 
     /**
      * Dada una lista de redes Wi-Fi visibles (par SSID y nivel RSSI en dBm),
-     * devuelve el vehículo configurado cuya red Wi-Fi esté visible.
+     * devuelve el vehículo configurado en modo Wi-Fi cuya red esté visible.
      * Si ambos vehículos son visibles a la vez (ej. garaje), elige el de señal más fuerte.
      */
     fun matchBestNearbyWifi(visibleNetworks: List<Pair<String, Int>>): Pair<VehicleId, String>? {
         if (visibleNetworks.isEmpty()) return null
-        val profiles = VehicleId.entries.map { getProfile(it) }.filter { it.wifiSsid.isNotBlank() }
+        val profiles = VehicleId.entries
+            .map { getProfile(it) }
+            .filter { it.requiresWifi && it.wifiSsid.isNotBlank() }
         if (profiles.isEmpty()) return null
 
         var bestVehicle: VehicleId? = null
@@ -239,6 +286,7 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
                     put(FIELD_BT_NAME, p.btDeviceName)
                     put(FIELD_WIFI_SSID, p.wifiSsid)
                     put(FIELD_WIFI_PASS, p.wifiPass)
+                    put(FIELD_CONNECTION_MODE, p.connectionMode.key)
                 }
             )
         }
@@ -262,6 +310,17 @@ class VehicleProfileManager(private val prefs: SharedPreferences) {
                 }
                 if (obj.has(FIELD_WIFI_PASS)) {
                     editor.putString(keyFor(vid, FIELD_WIFI_PASS), obj.optString(FIELD_WIFI_PASS, DEFAULT_WIFI_PASS))
+                }
+                obj.optString(FIELD_CONNECTION_MODE).takeIf { it.isNotBlank() }?.let { rawMode ->
+                    val fallback = if (vid == VehicleId.PEUGEOT_3008) {
+                        VehicleConnectionMode.BT_OR_USB
+                    } else {
+                        VehicleConnectionMode.WIFI_ADAPTER
+                    }
+                    editor.putString(
+                        keyFor(vid, FIELD_CONNECTION_MODE),
+                        VehicleConnectionMode.fromKey(rawMode, fallback).key
+                    )
                 }
             }
             json.optString(KEY_ACTIVE_VEHICLE).takeIf { it.isNotBlank() }?.let {

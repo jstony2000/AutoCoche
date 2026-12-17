@@ -73,12 +73,13 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
         }
 
-        showAutoConnectNotification(context, matched, launchIntent)
+        showAutoConnectNotification(context, matched, profile.requiresWifi, launchIntent)
     }
 
     private fun showAutoConnectNotification(
         context: Context,
         vehicle: VehicleId,
+        requiresWifi: Boolean,
         launchIntent: Intent
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -105,10 +106,16 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val contentText = if (requiresWifi) {
+            "Toca para conectar Wi-Fi y lanzar tu música"
+        } else {
+            "BT conectado · Toca para lanzar tu música"
+        }
+
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("${vehicle.displayName} detectado")
-            .setContentText("Toca para conectar Wi-Fi y lanzar tu música")
+            .setContentText(contentText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

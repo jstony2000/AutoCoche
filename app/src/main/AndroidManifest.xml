@@ -53,6 +53,27 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter android:label="Activar nube AutoCoche">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="autocoche-cloud" />
+            </intent-filter>
+            <intent-filter android:label="Importar copia en AutoCoche">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter android:label="Importar copia en AutoCoche">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="application/json"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/json"
+                    android:scheme="file" />
+            </intent-filter>
         </activity>
 
         <service

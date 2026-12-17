@@ -1265,12 +1265,13 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/tvBackupSectionSummary"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="Exportar o restaurar perfiles y música"
+                        android:text="Exportar, compartir o activar nube Drive"
                         android:textColor="@color/text_muted"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -1304,10 +1305,217 @@
                     android:background="@color/card_border" />
 
                 <TextView
+                    android:id="@+id/tvCloudBackupStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="2dp"
-                    android:text="Guarda o restaura los perfiles de DS4 y 3008, Wi-Fi y tus apps de música."
+                    android:text="☁️ Nube Google Drive: sin configurar"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <!-- Nube sin configurar -->
+                <LinearLayout
+                    android:id="@+id/panelCloudUnconfigured"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCloudSetup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:insetBottom="0dp"
+                        android:insetTop="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="10dp"
+                        android:text="☁️ Configurar nube (Google Drive)"
+                        android:textAllCaps="false"
+                        android:textColor="#38BDF8"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="#0F172A"
+                        app:cornerRadius="12dp"
+                        app:strokeColor="#334155"
+                        app:strokeWidth="1dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCloudPasteInvite"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:insetBottom="0dp"
+                        android:insetTop="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="10dp"
+                        android:text="📩 Pegar invitación (Vane / otro móvil)"
+                        android:textAllCaps="false"
+                        android:textColor="#4ADE80"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="#0F172A"
+                        app:cornerRadius="12dp"
+                        app:strokeColor="#334155"
+                        app:strokeWidth="1dp" />
+                </LinearLayout>
+
+                <!-- Nube configurada -->
+                <LinearLayout
+                    android:id="@+id/panelCloudConfigured"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCloudUpload"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="⬆️ Subir"
+                            android:textAllCaps="false"
+                            android:textColor="#4ADE80"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#0F172A"
+                            app:cornerRadius="12dp"
+                            app:strokeColor="#334155"
+                            app:strokeWidth="1dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCloudRestore"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="⬇️ Restaurar"
+                            android:textAllCaps="false"
+                            android:textColor="#38BDF8"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#0F172A"
+                            app:cornerRadius="12dp"
+                            app:strokeColor="#334155"
+                            app:strokeWidth="1dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="12dp"
+                            android:layout_weight="1"
+                            android:text="Auto-copia en Drive al guardar cambios"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchCloudAutoBackup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCloudInvite"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="👥 Invitar"
+                            android:textAllCaps="false"
+                            android:textColor="#FBBF24"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCloudSettings"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="⚙️ Ajustes nube"
+                            android:textAllCaps="false"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@color/card_border" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Copia local o envío directo (DS4, 3008, apps y playlists):"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
 
@@ -1361,6 +1569,28 @@
                         app:backgroundTint="#1E293B"
                         app:cornerRadius="12dp" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnShareBackupConfig"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:insetBottom="0dp"
+                    android:insetTop="0dp"
+                    android:minHeight="48dp"
+                    android:paddingStart="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="10dp"
+                    android:text="📤 Compartir copia (WhatsApp / Drive)"
+                    android:textAllCaps="false"
+                    android:textColor="#93C5FD"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#0F172A"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#334155"
+                    app:strokeWidth="1dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -1376,7 +1606,7 @@
             android:paddingTop="6dp"
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
-            android:text="AutoCoche v1.16 · Toca para buscar actualización"
+            android:text="AutoCoche v1.17 · Toca para buscar actualización"
             android:textColor="#64748B"
             android:textSize="11sp" />
 

@@ -989,147 +989,237 @@
                     android:layout_marginBottom="16dp"
                     android:background="@color/card_border" />
 
-                <!-- Red Wi-Fi concreta del aparato del coche -->
+                <!-- Modo de conexión Android Auto (por vehículo) -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Red Wi-Fi del coche (obligatoria)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Nombre de la red (SSID)"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12sp" />
-
-                <EditText
-                    android:id="@+id/etWifiSsid"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:background="@drawable/bg_input"
-                    android:hint="Ej: car-WiFi-XXX"
-                    android:importantForAutofill="no"
-                    android:inputType="textVisiblePassword|textNoSuggestions"
-                    android:minHeight="48dp"
-                    android:paddingStart="14dp"
-                    android:paddingTop="12dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="12dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="#64748B"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/tvWifiSsidError"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:lineSpacingExtra="2dp"
-                    android:textColor="#F87171"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Clave Wi-Fi"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12sp" />
-
-                <EditText
-                    android:id="@+id/etWifiPass"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:background="@drawable/bg_input"
-                    android:hint="Clave Wi-Fi (ej: 66668888)"
-                    android:inputType="textVisiblePassword"
-                    android:minHeight="48dp"
-                    android:paddingStart="14dp"
-                    android:paddingTop="12dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="12dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="#64748B"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/tvWifiPassError"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:lineSpacingExtra="2dp"
-                    android:textColor="#F87171"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:id="@+id/tvWifiSavedStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:lineSpacingExtra="2dp"
-                    android:text="Se conectará siempre a esta red al arrancar"
+                    android:text="Modo de conexión del coche"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPickWifi"
+                        android:id="@+id/btnConnModeWifi"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
+                        android:ellipsize="end"
                         android:insetBottom="0dp"
                         android:insetTop="0dp"
-                        android:maxLines="2"
-                        android:minHeight="48dp"
-                        android:paddingStart="10dp"
-                        android:paddingTop="10dp"
-                        android:paddingEnd="10dp"
-                        android:paddingBottom="10dp"
-                        android:text="Buscar Wi-Fi"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="8dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="8dp"
+                        android:paddingBottom="8dp"
+                        android:text="BT + Wi-Fi"
                         android:textAllCaps="false"
-                        android:textColor="#38BDF8"
+                        android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold"
-                        app:backgroundTint="#1E293B"
-                        app:cornerRadius="12dp" />
+                        app:backgroundTint="@color/accent_blue"
+                        app:cornerRadius="10dp" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSaveWifiSystem"
+                        android:id="@+id/btnConnModeUsb"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
+                        android:ellipsize="end"
                         android:insetBottom="0dp"
                         android:insetTop="0dp"
-                        android:maxLines="2"
-                        android:minHeight="48dp"
-                        android:paddingStart="10dp"
-                        android:paddingTop="10dp"
-                        android:paddingEnd="10dp"
-                        android:paddingBottom="10dp"
-                        android:text="Guardar red"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="8dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="8dp"
+                        android:paddingBottom="8dp"
+                        android:text="BT / USB"
                         android:textAllCaps="false"
-                        android:textColor="@color/accent_green"
+                        android:textColor="#CBD5E1"
                         android:textSize="13sp"
                         android:textStyle="bold"
                         app:backgroundTint="#1E293B"
-                        app:cornerRadius="12dp" />
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
+
+                <!-- Red Wi-Fi concreta del aparato del coche -->
+                <LinearLayout
+                    android:id="@+id/panelWifiConfig"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Red Wi-Fi del coche (obligatoria)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Nombre de la red (SSID)"
+                        android:textColor="@color/text_muted"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etWifiSsid"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="Ej: car-WiFi-XXX"
+                        android:importantForAutofill="no"
+                        android:inputType="textVisiblePassword|textNoSuggestions"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="#64748B"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvWifiSsidError"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="#F87171"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Clave Wi-Fi"
+                        android:textColor="@color/text_muted"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etWifiPass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="Clave Wi-Fi (ej: 66668888)"
+                        android:inputType="textVisiblePassword"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="#64748B"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvWifiPassError"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="#F87171"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/tvWifiSavedStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Se conectará siempre a esta red al arrancar"
+                        android:textColor="@color/text_muted"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPickWifi"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="Buscar Wi-Fi"
+                            android:textAllCaps="false"
+                            android:textColor="#38BDF8"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSaveWifiSystem"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:maxLines="2"
+                            android:minHeight="48dp"
+                            android:paddingStart="10dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="10dp"
+                            android:text="Guardar red"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_green"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Información modo Bluetooth / USB sin Wi-Fi -->
+                <LinearLayout
+                    android:id="@+id/panelUsbConfigInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_input"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvUsbConfigHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingExtra="3dp"
+                        android:text="🎧 Solo Bluetooth (música y llamadas) o cable USB para Android Auto.\nAutoCoche conectará el Bluetooth y lanzará tu música sin pedir red Wi-Fi.\nSi más adelante instalas un adaptador inalámbrico, cambia arriba a BT + Wi-Fi."
+                        android:textColor="@color/text_muted"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
                 <View
@@ -1382,18 +1472,19 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnCloudUpload"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="match_parent"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
                             android:insetBottom="0dp"
                             android:insetTop="0dp"
-                            android:maxLines="2"
+                            android:maxLines="1"
                             android:minHeight="48dp"
-                            android:paddingStart="10dp"
+                            android:paddingStart="8dp"
                             android:paddingTop="10dp"
-                            android:paddingEnd="10dp"
+                            android:paddingEnd="8dp"
                             android:paddingBottom="10dp"
-                            android:text="⬆️ Subir"
+                            android:text="↑ Subir"
                             android:textAllCaps="false"
                             android:textColor="#4ADE80"
                             android:textSize="13sp"
@@ -1406,18 +1497,19 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnCloudRestore"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="match_parent"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
                             android:insetBottom="0dp"
                             android:insetTop="0dp"
-                            android:maxLines="2"
+                            android:maxLines="1"
                             android:minHeight="48dp"
-                            android:paddingStart="10dp"
+                            android:paddingStart="8dp"
                             android:paddingTop="10dp"
-                            android:paddingEnd="10dp"
+                            android:paddingEnd="8dp"
                             android:paddingBottom="10dp"
-                            android:text="⬇️ Restaurar"
+                            android:text="↓ Restaurar"
                             android:textAllCaps="false"
                             android:textColor="#38BDF8"
                             android:textSize="13sp"
@@ -1461,18 +1553,19 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnCloudInvite"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="match_parent"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
                             android:insetBottom="0dp"
                             android:insetTop="0dp"
-                            android:maxLines="2"
+                            android:maxLines="1"
                             android:minHeight="48dp"
-                            android:paddingStart="10dp"
+                            android:paddingStart="8dp"
                             android:paddingTop="10dp"
-                            android:paddingEnd="10dp"
+                            android:paddingEnd="8dp"
                             android:paddingBottom="10dp"
-                            android:text="👥 Invitar"
+                            android:text="Invitar"
                             android:textAllCaps="false"
                             android:textColor="#FBBF24"
                             android:textSize="13sp"
@@ -1483,18 +1576,19 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnCloudSettings"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="match_parent"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
                             android:insetBottom="0dp"
                             android:insetTop="0dp"
-                            android:maxLines="2"
+                            android:maxLines="1"
                             android:minHeight="48dp"
-                            android:paddingStart="10dp"
+                            android:paddingStart="8dp"
                             android:paddingTop="10dp"
-                            android:paddingEnd="10dp"
+                            android:paddingEnd="8dp"
                             android:paddingBottom="10dp"
-                            android:text="⚙️ Ajustes nube"
+                            android:text="Ajustes"
                             android:textAllCaps="false"
                             android:textColor="#CBD5E1"
                             android:textSize="13sp"
@@ -1606,7 +1700,7 @@
             android:paddingTop="6dp"
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
-            android:text="AutoCoche v1.17 · Toca para buscar actualización"
+            android:text="AutoCoche v1.18 · Toca para buscar actualización"
             android:textColor="#64748B"
             android:textSize="11sp" />
 

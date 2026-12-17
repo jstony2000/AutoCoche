@@ -6,7 +6,6 @@ import android.app.Activity
 import android.app.SearchManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -279,6 +278,7 @@ class MainActivity : AppCompatActivity() {
 
     private var nearbyDetectionSource: String? = null
     private var nearbyScanJob: Job? = null
+    private var detectVehiclesJob: Job? = null
     private var lastManualSelectionAtMs: Long = 0L
 
     private var connectingVehicle: VehicleId? = null
@@ -417,7 +417,11 @@ class MainActivity : AppCompatActivity() {
                     if (state == BluetoothAdapter.STATE_CONNECTED) {
                         handleBluetoothAclConnected(device)
                     } else if (state == BluetoothAdapter.STATE_DISCONNECTED) {
-                        handleBluetoothAclDisconnected(device)
+                        if (device != null) {
+                            handleBluetoothAclDisconnected(device)
+                        } else {
+                            clearStaleBluetoothConnectionIfNeeded(liveVehicle = null)
+                        }
                     }
                 }
                 BluetoothDevice.ACTION_FOUND -> {
@@ -427,13 +431,9 @@ class MainActivity : AppCompatActivity() {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
-                        connectedBluetoothVehicle = null
-                        if (nearbyDetectionSource?.startsWith("Bluetooth") == true) {
-                            nearbyDetectedVehicle = null
-                            nearbyDetectionSource = null
-                        }
+                        clearStaleBluetoothConnectionIfNeeded(liveVehicle = null)
                     } else if (btState == BluetoothAdapter.STATE_ON) {
-                        detectConnectedVehiclesOnStart()
+                        reconcileConnectedVehiclesOnStart()
                         startNearbyVehicleDetection(forceScan = true)
                     }
                 }
@@ -689,8 +689,7 @@ class MainActivity : AppCompatActivity() {
         }
         ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         maybeAutoDetectCarWifi()
-        detectConnectedVehiclesOnStart()
-        maybeAutoStartOnAppOpen()
+        reconcileConnectedVehiclesOnStart()
         refreshHardwarePills()
         updateVehicleButtonsUi()
         val now = SystemClock.elapsedRealtime()
@@ -718,6 +717,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         suppressAutoConnectForShare = false
+        detectVehiclesJob?.cancel()
+        detectVehiclesJob = null
         nearbyScanJob?.cancel()
         nearbyScanJob = null
         stopBluetoothDiscoverySafely()
@@ -728,6 +729,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        detectVehiclesJob?.cancel()
         cloudAutoBackupJob?.cancel()
         cloudSyncJob?.cancel()
         try {
@@ -1108,6 +1110,20 @@ class MainActivity : AppCompatActivity() {
         onNearbyVehicleDetected(matched, "Bluetooth ($label)")
     }
 
+    private fun clearStaleBluetoothConnectionIfNeeded(liveVehicle: VehicleId?) {
+        val prev = connectedBluetoothVehicle
+        if (prev != null && prev != liveVehicle) {
+            if (lastFlowCompletedVehicle == prev) {
+                lastFlowCompletedVehicle = null
+            }
+            if (nearbyDetectedVehicle == prev && nearbyDetectionSource?.startsWith("Bluetooth") == true) {
+                nearbyDetectedVehicle = null
+                nearbyDetectionSource = null
+            }
+        }
+        connectedBluetoothVehicle = liveVehicle
+    }
+
     @SuppressLint("MissingPermission")
     private fun handleBluetoothAclDisconnected(device: BluetoothDevice?) {
         if (device == null) return
@@ -1115,10 +1131,7 @@ class MainActivity : AppCompatActivity() {
         val name = try { device.name } catch (_: SecurityException) { null }
         val matched = vehicleProfileManager.matchByBluetooth(mac, name)
         if (matched != null && connectedBluetoothVehicle == matched) {
-            connectedBluetoothVehicle = null
-            if (lastFlowCompletedVehicle == matched) {
-                lastFlowCompletedVehicle = null
-            }
+            clearStaleBluetoothConnectionIfNeeded(liveVehicle = null)
             tvStatus.text = "${matched.displayName} desconectado."
         }
     }
@@ -1144,6 +1157,12 @@ class MainActivity : AppCompatActivity() {
                     maybeAutoStartFlowForDetectedVehicle(matched, source = "Wi-Fi")
                 }
             }
+        } else if (previous != null &&
+            nearbyDetectedVehicle == previous &&
+            nearbyDetectionSource?.startsWith("Wi-Fi") == true
+        ) {
+            nearbyDetectedVehicle = null
+            nearbyDetectionSource = null
         }
     }
 
@@ -1281,65 +1300,65 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun detectConnectedVehiclesOnStart() {
-        evaluateWifiVehicleConnection(triggerAutoFlow = true)
+    private fun reconcileConnectedVehiclesOnStart() {
+        detectVehiclesJob?.cancel()
+        detectVehiclesJob = null
+
+        evaluateWifiVehicleConnection(triggerAutoFlow = false)
 
         val btAdapter = getBluetoothAdapter()
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        if (btAdapter == null || !hasBtPerm || !btAdapter.isEnabled) {
-            connectedBluetoothVehicle = null
-            if (getConnectedVehicle() == null) {
+
+        if (btAdapter == null || !hasBtPerm || !btAdapter.isEnabled ||
+            carConnectionManager.areAudioBluetoothProfilesDisconnected(btAdapter)
+        ) {
+            clearStaleBluetoothConnectionIfNeeded(liveVehicle = null)
+            refreshHardwarePills()
+            updateVehicleButtonsUi()
+            val wifiVehicle = connectedWifiVehicle
+            if (wifiVehicle != null) {
+                if (flowJob?.isActive != true) {
+                    maybeAutoStartFlowForDetectedVehicle(wifiVehicle, source = "Wi-Fi")
+                }
+            } else {
                 startNearbyVehicleDetection(forceScan = false)
+                maybeAutoStartOnAppOpen()
             }
             return
         }
 
-        for (profile in listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)) {
-            try {
-                btAdapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
-                    override fun onServiceConnected(prof: Int, proxy: BluetoothProfile?) {
-                        if (proxy == null) return
-                        try {
-                            val connected = proxy.connectedDevices ?: emptyList()
-                            for (dev in connected) {
-                                val matched = vehicleProfileManager.matchByBluetooth(dev.address, dev.name)
-                                if (matched != null) {
-                                    connectedBluetoothVehicle = matched
-                                    nearbyDetectedVehicle = matched
-                                    nearbyDetectionSource = "Bluetooth (${dev.name ?: dev.address})"
-                                    runOnUiThread {
-                                        stopBluetoothDiscoverySafely()
-                                        if (vehicleProfileManager.getActiveVehicle() != matched) {
-                                            switchActiveVehicle(matched)
-                                        } else {
-                                            updateVehicleButtonsUi()
-                                        }
-                                        if (flowJob?.isActive != true) {
-                                            tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth · Seleccionado automáticamente."
-                                            maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth")
-                                        }
-                                    }
-                                    break
-                                }
-                            }
-                        } catch (_: Exception) {
-                        } finally {
-                            try {
-                                btAdapter.closeProfileProxy(prof, proxy)
-                            } catch (_: Exception) {
-                            }
-                        }
+        detectVehiclesJob = lifecycleScope.launch {
+            val liveBt = carConnectionManager.findConnectedBluetoothVehicle(btAdapter, vehicleProfileManager)
+            clearStaleBluetoothConnectionIfNeeded(liveVehicle = liveBt?.first)
+            refreshHardwarePills()
+            updateVehicleButtonsUi()
+
+            if (liveBt != null) {
+                val (matched, label) = liveBt
+                nearbyDetectedVehicle = matched
+                nearbyDetectionSource = "Bluetooth ($label)"
+                stopBluetoothDiscoverySafely()
+                if (vehicleProfileManager.getActiveVehicle() != matched) {
+                    switchActiveVehicle(matched)
+                } else {
+                    updateVehicleButtonsUi()
+                }
+                if (flowJob?.isActive != true) {
+                    tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth · Seleccionado automáticamente."
+                    maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth")
+                }
+            } else {
+                val wifiVehicle = connectedWifiVehicle
+                if (wifiVehicle != null) {
+                    if (flowJob?.isActive != true) {
+                        maybeAutoStartFlowForDetectedVehicle(wifiVehicle, source = "Wi-Fi")
                     }
-
-                    override fun onServiceDisconnected(prof: Int) {}
-                }, profile)
-            } catch (_: Exception) {
+                } else {
+                    startNearbyVehicleDetection(forceScan = false)
+                    maybeAutoStartOnAppOpen()
+                }
             }
-        }
-
-        if (getConnectedVehicle() == null) {
-            startNearbyVehicleDetection(forceScan = false)
         }
     }
 
@@ -4682,13 +4701,22 @@ class MainActivity : AppCompatActivity() {
                         delay(1000)
                     }
                 } else {
+                    val isBtNowConnected = btConnected || connectedBluetoothVehicle == vehicle
+                    if (!isBtNowConnected) {
+                        if (connectedBluetoothVehicle == vehicle) {
+                            clearStaleBluetoothConnectionIfNeeded(null)
+                        }
+                        resetVehicleButtonsAfterFlow(
+                            "⚠️ [${vehicle.displayName}] No se pudo conectar al Bluetooth '$targetName'. Acércate al coche o enciende el contacto."
+                        )
+                        return@launch
+                    }
                     verifiedTransportSummary = "BT ($targetName)"
-                    val btStatusMark = if (btConnected) "$verifiedTransportSummary ✓" else verifiedTransportSummary
                     for (sec in delaySec downTo 1) {
                         setRunningUi(
                             vehicle = vehicle,
                             badge = "⏳ ${sec}s",
-                            status = "2/3 [${vehicle.displayName}] $btStatusMark · $targetLabel en ${sec}s..."
+                            status = "2/3 [${vehicle.displayName}] $verifiedTransportSummary ✓ · $targetLabel en ${sec}s..."
                         )
                         delay(1000)
                     }

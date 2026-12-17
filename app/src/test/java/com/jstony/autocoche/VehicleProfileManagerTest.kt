@@ -161,4 +161,22 @@ class VehicleProfileManagerTest {
         manager.saveConnectionMode(VehicleId.PEUGEOT_3008, VehicleConnectionMode.BT_OR_USB)
         assertEquals(VehicleConnectionMode.BT_OR_USB, manager.getConnectionMode(VehicleId.PEUGEOT_3008))
     }
+
+    @Test
+    fun `matchByBluetooth ignores null blank and unrelated Bluetooth devices`() {
+        val prefs = InMemorySharedPreferences()
+        val manager = VehicleProfileManager(prefs)
+
+        assertNull(manager.matchByBluetooth(null, null))
+        assertNull(manager.matchByBluetooth("", ""))
+        assertNull(manager.matchByBluetooth("AA:BB:CC:DD:EE:02", "Peugeot-BT"))
+
+        manager.saveBluetooth(VehicleId.DS4, "AA:BB:CC:DD:EE:01", "CAR-1efd")
+        manager.saveBluetooth(VehicleId.PEUGEOT_3008, "AA:BB:CC:DD:EE:02", "Peugeot-3008")
+
+        assertNull(manager.matchByBluetooth(null, null))
+        assertNull(manager.matchByBluetooth("   ", "   "))
+        assertNull(manager.matchByBluetooth("11:22:33:44:55:66", "Auriculares"))
+        assertEquals(VehicleId.PEUGEOT_3008, manager.matchByBluetooth("AA:BB:CC:DD:EE:02", null))
+    }
 }

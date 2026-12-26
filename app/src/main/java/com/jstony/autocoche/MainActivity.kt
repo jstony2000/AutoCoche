@@ -158,6 +158,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var vehicleButtonController: VehicleButtonController
 
     // Secciones desplegables
+    private lateinit var btnToggleSettings: MaterialButton
+    private lateinit var panelSettingsDrawer: LinearLayout
     private lateinit var cardMusicSection: LinearLayout
     private lateinit var headerMusicSection: LinearLayout
     private lateinit var contentMusicSection: LinearLayout
@@ -589,6 +591,8 @@ class MainActivity : AppCompatActivity() {
         btnEnableLocation = findViewById(R.id.btnEnableLocation)
         btnCancel = findViewById(R.id.btnCancel)
 
+        btnToggleSettings = findViewById(R.id.btnToggleSettings)
+        panelSettingsDrawer = findViewById(R.id.panelSettingsDrawer)
         cardMusicSection = findViewById(R.id.cardMusicSection)
         headerMusicSection = findViewById(R.id.headerMusicSection)
         contentMusicSection = findViewById(R.id.contentMusicSection)
@@ -1460,20 +1464,63 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setSettingsDrawerVisible(visible: Boolean, animate: Boolean = true) {
+        if (!::panelSettingsDrawer.isInitialized || !::btnToggleSettings.isInitialized) return
+        if (visible) {
+            btnToggleSettings.text = "⚙️ Ocultar ajustes ▴"
+            if (panelSettingsDrawer.visibility == View.VISIBLE) return
+            if (animate) {
+                try {
+                    TransitionManager.beginDelayedTransition(rootMainContainer)
+                } catch (_: Exception) {
+                }
+            }
+            touchDownShouldCollapseOutside = false
+            panelSettingsDrawer.visibility = View.VISIBLE
+            sectionChangeSeq++
+        } else {
+            btnToggleSettings.text = "⚙️ Ajustes ▾"
+            if (panelSettingsDrawer.visibility != View.VISIBLE) return
+            if (animate) {
+                try {
+                    TransitionManager.beginDelayedTransition(rootMainContainer)
+                } catch (_: Exception) {
+                }
+            }
+            if (::collapsibleSections.isInitialized) {
+                collapsibleSections.forEach { collapseSectionImmediate(it) }
+            }
+            hideSoftKeyboardIfFocusedInside(panelSettingsDrawer)
+            panelSettingsDrawer.visibility = View.GONE
+            sectionChangeSeq++
+        }
+    }
+
     private fun toggleSection(content: View, arrow: TextView, expand: Boolean? = null) {
-        val shouldExpand = expand ?: (content.visibility != View.VISIBLE)
+        val drawerHidden = ::panelSettingsDrawer.isInitialized && panelSettingsDrawer.visibility != View.VISIBLE
+        val shouldExpand = expand ?: (drawerHidden || content.visibility != View.VISIBLE)
         val otherOpenSections = if (::collapsibleSections.isInitialized && shouldExpand) {
             collapsibleSections.filter { it.content !== content && it.content.visibility == View.VISIBLE }
         } else {
             emptyList()
         }
-        if ((content.visibility == View.VISIBLE) == shouldExpand && otherOpenSections.isEmpty()) {
+        if ((content.visibility == View.VISIBLE) == shouldExpand &&
+            otherOpenSections.isEmpty() &&
+            !(shouldExpand && drawerHidden)
+        ) {
             return
         }
 
         try {
             TransitionManager.beginDelayedTransition(rootMainContainer)
         } catch (_: Exception) {
+        }
+
+        if (shouldExpand && drawerHidden) {
+            panelSettingsDrawer.visibility = View.VISIBLE
+            if (::btnToggleSettings.isInitialized) {
+                btnToggleSettings.text = "⚙️ Ocultar ajustes ▴"
+            }
         }
 
         otherOpenSections.forEach { collapseSectionImmediate(it) }
@@ -1558,18 +1605,24 @@ class MainActivity : AppCompatActivity() {
         if (::collapsibleSections.isInitialized) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    val isDrawerVisible =
+                        ::panelSettingsDrawer.isInitialized && panelSettingsDrawer.visibility == View.VISIBLE
                     val openSection = collapsibleSections.firstOrNull { it.content.visibility == View.VISIBLE }
-                    if (openSection == null) {
+                    if (!isDrawerVisible && openSection == null) {
                         touchDownShouldCollapseOutside = false
                     } else {
                         touchDownX = ev.rawX
                         touchDownY = ev.rawY
                         touchDownSectionSeq = sectionChangeSeq
-                        val insideOpenCard = isPointInsideView(openSection.card, ev.rawX, ev.rawY)
-                        val insideAnyHeader = collapsibleSections.any { isPointInsideView(it.header, ev.rawX, ev.rawY) }
+                        val insideDrawer =
+                            isDrawerVisible && isPointInsideView(panelSettingsDrawer, ev.rawX, ev.rawY)
+                        val insideOpenCard =
+                            openSection != null && isPointInsideView(openSection.card, ev.rawX, ev.rawY)
+                        val insideToggleBtn =
+                            ::btnToggleSettings.isInitialized && isPointInsideView(btnToggleSettings, ev.rawX, ev.rawY)
                         val insideMusicSummaryPill = isPointInsideView(tvActiveMusicSummary, ev.rawX, ev.rawY)
                         touchDownShouldCollapseOutside =
-                            !insideOpenCard && !insideAnyHeader && !insideMusicSummaryPill
+                            !insideDrawer && !insideOpenCard && !insideToggleBtn && !insideMusicSummaryPill
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -1588,7 +1641,7 @@ class MainActivity : AppCompatActivity() {
             val distance = hypot((ev.rawX - touchDownX).toDouble(), (ev.rawY - touchDownY).toDouble())
             val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
             if (distance <= touchSlop && sectionChangeSeq == touchDownSectionSeq) {
-                collapseAllSections()
+                setSettingsDrawerVisible(false)
             }
         }
 
@@ -1641,6 +1694,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Desplegables de la pantalla principal
+        btnToggleSettings.setOnClickListener {
+            setSettingsDrawerVisible(panelSettingsDrawer.visibility != View.VISIBLE)
+        }
         headerMusicSection.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
         tvActiveMusicSummary.setOnClickListener { toggleSection(contentMusicSection, tvMusicArrow) }
         btnQuickPlayMusic.setOnClickListener { quickLaunchActiveMusic() }
@@ -4554,6 +4610,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        setSettingsDrawerVisible(false)
         nearbyScanJob?.cancel()
         nearbyScanJob = null
         stopBluetoothDiscoverySafely()

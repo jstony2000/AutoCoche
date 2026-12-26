@@ -506,12 +506,45 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Botón compacto para mostrar/ocultar los ajustes (ocultos por defecto) -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnToggleSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:ellipsize="end"
+            android:insetBottom="0dp"
+            android:insetTop="0dp"
+            android:maxLines="1"
+            android:minHeight="44dp"
+            android:paddingStart="18dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="8dp"
+            android:text="⚙️ Ajustes ▾"
+            android:textAllCaps="false"
+            android:textColor="#94A3B8"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="#0F172A"
+            app:cornerRadius="22dp"
+            app:strokeColor="#334155"
+            app:strokeWidth="1dp" />
+
+        <!-- PANEL DESPLEGABLE DE AJUSTES (oculto por defecto) -->
+        <LinearLayout
+            android:id="@+id/panelSettingsDrawer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
         <!-- TARJETA DESPLEGABLE 1: FUENTE DE MÚSICA -->
         <LinearLayout
             android:id="@+id/cardMusicSection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical">
 
@@ -1687,6 +1720,7 @@
                     app:strokeWidth="1dp" />
             </LinearLayout>
         </LinearLayout>
+        </LinearLayout>
 
         <!-- Versión instalada (tocar para comprobar actualización manualmente) -->
         <TextView
@@ -1700,7 +1734,7 @@
             android:paddingTop="6dp"
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
-            android:text="AutoCoche v1.19 · Toca para buscar actualización"
+            android:text="AutoCoche v1.20 · Toca para buscar actualización"
             android:textColor="#64748B"
             android:textSize="11sp" />
 

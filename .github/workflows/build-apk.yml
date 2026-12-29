@@ -3,6 +3,9 @@ name: Build AutoCoche APK
 on:
   push:
     branches: ["main"]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/**'
   workflow_dispatch:
 
 permissions:

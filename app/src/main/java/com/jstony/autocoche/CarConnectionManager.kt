@@ -2,19 +2,24 @@ package com.jstony.autocoche
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
+import android.os.BatteryManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -60,6 +65,43 @@ class CarConnectionManager(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * Consulta en vivo si el teléfono está conectado por cable USB o en modo Android Auto por cable,
+     * combinando el sticky broadcast de batería, `USB_STATE` y `UiModeManager` (sin permisos extra).
+     */
+    fun getUsbConnectionState(): UsbConnectionState {
+        val batteryIntent = try {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        }
+        val batteryPlugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+
+        val usbIntent = try {
+            context.registerReceiver(null, IntentFilter(UsbCableDetector.ACTION_USB_STATE))
+        } catch (_: Exception) {
+            null
+        }
+        val usbConnected = usbIntent?.getBooleanExtra(UsbCableDetector.EXTRA_USB_CONNECTED, false) == true
+        val usbConfigured = usbIntent?.getBooleanExtra(UsbCableDetector.EXTRA_USB_CONFIGURED, false) == true
+        val usbAccessory = usbIntent?.getBooleanExtra(UsbCableDetector.EXTRA_USB_ACCESSORY, false) == true
+
+        val uiModeType = try {
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            uiModeManager?.currentModeType ?: Configuration.UI_MODE_TYPE_NORMAL
+        } catch (_: Exception) {
+            Configuration.UI_MODE_TYPE_NORMAL
+        }
+
+        return UsbCableDetector.evaluate(
+            batteryPlugged = batteryPlugged,
+            usbStateConnected = usbConnected,
+            usbStateConfigured = usbConfigured,
+            usbStateAccessory = usbAccessory,
+            uiModeType = uiModeType
+        )
     }
 
     fun cleanSsid(raw: String?): String? {

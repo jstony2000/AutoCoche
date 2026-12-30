@@ -1734,7 +1734,7 @@
             android:paddingTop="6dp"
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
-            android:text="AutoCoche v1.20 · Toca para buscar actualización"
+            android:text="AutoCoche v1.21 · Toca para buscar actualización"
             android:textColor="#64748B"
             android:textSize="11sp" />
 

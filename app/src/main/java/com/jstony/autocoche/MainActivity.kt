@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.SearchManager
+import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
@@ -276,6 +277,9 @@ class MainActivity : AppCompatActivity() {
     private var connectedWifiVehicle: VehicleId? = null
 
     @Volatile
+    private var currentUsbState: UsbConnectionState = UsbConnectionState()
+
+    @Volatile
     private var nearbyDetectedVehicle: VehicleId? = null
 
     private var nearbyDetectionSource: String? = null
@@ -466,6 +470,14 @@ class MainActivity : AppCompatActivity() {
                     if (isLocationEnabled()) {
                         startNearbyVehicleDetection(forceScan = true)
                     }
+                }
+                Intent.ACTION_POWER_CONNECTED,
+                Intent.ACTION_POWER_DISCONNECTED,
+                Intent.ACTION_BATTERY_CHANGED,
+                UsbCableDetector.ACTION_USB_STATE,
+                UiModeManager.ACTION_ENTER_CAR_MODE,
+                UiModeManager.ACTION_EXIT_CAR_MODE -> {
+                    evaluateUsbCableConnection(triggerAutoFlow = true)
                 }
             }
             refreshHardwarePills()
@@ -690,6 +702,12 @@ class MainActivity : AppCompatActivity() {
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
             addAction(LocationManager.MODE_CHANGED_ACTION)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(UsbCableDetector.ACTION_USB_STATE)
+            addAction(UiModeManager.ACTION_ENTER_CAR_MODE)
+            addAction(UiModeManager.ACTION_EXIT_CAR_MODE)
         }
         ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         maybeAutoDetectCarWifi()
@@ -1060,8 +1078,70 @@ class MainActivity : AppCompatActivity() {
         btnProfileTab3008.setTextColor(if (!isDs4) selectedTxt else idleTxt)
     }
 
+    private fun findPreferredUsbVehicle(): VehicleId? {
+        val btVehicle = connectedBluetoothVehicle
+        if (btVehicle != null && !vehicleProfileManager.getProfile(btVehicle).requiresWifi) {
+            return btVehicle
+        }
+        val active = vehicleProfileManager.getActiveVehicle()
+        if (!vehicleProfileManager.getProfile(active).requiresWifi) {
+            return active
+        }
+        return VehicleId.entries.firstOrNull { !vehicleProfileManager.getProfile(it).requiresWifi }
+    }
+
+    private fun getConnectedUsbVehicle(): VehicleId? {
+        if (!currentUsbState.isAndroidAutoCable) return null
+        return findPreferredUsbVehicle()
+    }
+
     private fun getConnectedVehicle(): VehicleId? {
-        return connectedBluetoothVehicle ?: connectedWifiVehicle
+        return connectedBluetoothVehicle ?: connectedWifiVehicle ?: getConnectedUsbVehicle()
+    }
+
+    private fun evaluateUsbCableConnection(triggerAutoFlow: Boolean) {
+        val previous = currentUsbState
+        val newState = carConnectionManager.getUsbConnectionState()
+        currentUsbState = newState
+
+        val justConnectedCable = !previous.isCableConnected && newState.isCableConnected
+        val justEnteredAaCable = !previous.isAndroidAutoCable && newState.isAndroidAutoCable
+        val justDisconnectedCable = previous.isCableConnected && !newState.isCableConnected
+
+        if (newState.isAndroidAutoCable) {
+            val usbVehicle = findPreferredUsbVehicle()
+            if (usbVehicle != null && connectedWifiVehicle == null) {
+                nearbyDetectedVehicle = usbVehicle
+                nearbyDetectionSource = "Cable USB"
+                stopBluetoothDiscoverySafely()
+                if (vehicleProfileManager.getActiveVehicle() != usbVehicle) {
+                    switchActiveVehicle(usbVehicle)
+                }
+                if (triggerAutoFlow && (justConnectedCable || justEnteredAaCable)) {
+                    tvStatus.text = "🔌 ${usbVehicle.displayName} detectado por ${newState.statusDescription} ✓"
+                    maybeAutoStartFlowForDetectedVehicle(usbVehicle, source = "Android Auto USB")
+                }
+            }
+        } else if (justConnectedCable && triggerAutoFlow) {
+            val btVehicle = connectedBluetoothVehicle
+            if (btVehicle != null && !vehicleProfileManager.getProfile(btVehicle).requiresWifi) {
+                tvStatus.text = "🔌 ${newState.statusDescription} detectado en ${btVehicle.displayName} ✓"
+                maybeAutoStartFlowForDetectedVehicle(btVehicle, source = "Cable USB")
+            } else if (!vehicleProfileManager.getActiveProfile().requiresWifi && flowJob?.isActive != true) {
+                tvStatus.text = "🔌 ${newState.statusDescription} detectado."
+            }
+        } else if (justDisconnectedCable) {
+            if (nearbyDetectionSource == "Cable USB") {
+                nearbyDetectedVehicle = null
+                nearbyDetectionSource = null
+            }
+            if (connectedBluetoothVehicle == null &&
+                !vehicleProfileManager.getActiveProfile().requiresWifi &&
+                flowJob?.isActive != true
+            ) {
+                tvStatus.text = "Cable USB desconectado."
+            }
+        }
     }
 
     private fun updateVehicleButtonsUi() {
@@ -1309,6 +1389,7 @@ class MainActivity : AppCompatActivity() {
         detectVehiclesJob = null
 
         evaluateWifiVehicleConnection(triggerAutoFlow = false)
+        evaluateUsbCableConnection(triggerAutoFlow = false)
 
         val btAdapter = getBluetoothAdapter()
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -1321,9 +1402,15 @@ class MainActivity : AppCompatActivity() {
             refreshHardwarePills()
             updateVehicleButtonsUi()
             val wifiVehicle = connectedWifiVehicle
+            val usbVehicle = getConnectedUsbVehicle()
             if (wifiVehicle != null) {
                 if (flowJob?.isActive != true) {
                     maybeAutoStartFlowForDetectedVehicle(wifiVehicle, source = "Wi-Fi")
+                }
+            } else if (usbVehicle != null) {
+                if (flowJob?.isActive != true) {
+                    tvStatus.text = "🔌 ${usbVehicle.displayName} detectado por ${currentUsbState.statusDescription} ✓"
+                    maybeAutoStartFlowForDetectedVehicle(usbVehicle, source = "Android Auto USB")
                 }
             } else {
                 startNearbyVehicleDetection(forceScan = false)
@@ -1349,14 +1436,27 @@ class MainActivity : AppCompatActivity() {
                     updateVehicleButtonsUi()
                 }
                 if (flowJob?.isActive != true) {
-                    tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth · Seleccionado automáticamente."
-                    maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth")
+                    val usbSuffix = if (!vehicleProfileManager.getProfile(matched).requiresWifi &&
+                        currentUsbState.isCableConnected
+                    ) {
+                        " + ${currentUsbState.statusDescription}"
+                    } else {
+                        ""
+                    }
+                    tvStatus.text = "✅ ${matched.displayName} detectado por Bluetooth$usbSuffix · Seleccionado automáticamente."
+                    maybeAutoStartFlowForDetectedVehicle(matched, source = "Bluetooth$usbSuffix")
                 }
             } else {
                 val wifiVehicle = connectedWifiVehicle
+                val usbVehicle = getConnectedUsbVehicle()
                 if (wifiVehicle != null) {
                     if (flowJob?.isActive != true) {
                         maybeAutoStartFlowForDetectedVehicle(wifiVehicle, source = "Wi-Fi")
+                    }
+                } else if (usbVehicle != null) {
+                    if (flowJob?.isActive != true) {
+                        tvStatus.text = "🔌 ${usbVehicle.displayName} detectado por ${currentUsbState.statusDescription} ✓"
+                        maybeAutoStartFlowForDetectedVehicle(usbVehicle, source = "Android Auto USB")
                     }
                 } else {
                     startNearbyVehicleDetection(forceScan = false)
@@ -1681,9 +1781,14 @@ class MainActivity : AppCompatActivity() {
             val activeProfile = vehicleProfileManager.getActiveProfile()
             if (!activeProfile.requiresWifi) {
                 toggleSection(contentCarConfigSection, tvCarConfigArrow, expand = true)
+                val usbInfo = if (currentUsbState.isCableConnected) {
+                    "${currentUsbState.statusDescription} detectado ✓. "
+                } else {
+                    ""
+                }
                 Toast.makeText(
                     this,
-                    "${activeProfile.id.displayName} usa Bluetooth / USB (sin Wi-Fi). Puedes cambiarlo aquí si instalas un adaptador.",
+                    "${activeProfile.id.displayName}: ${usbInfo}usa Bluetooth / USB (sin Wi-Fi). Puedes cambiarlo aquí si instalas un adaptador.",
                     Toast.LENGTH_LONG
                 ).show()
             } else if (!isLocationEnabled() && getWifiManager().isWifiEnabled) {
@@ -4330,8 +4435,11 @@ class MainActivity : AppCompatActivity() {
         val activeProfile = vehicleProfileManager.getActiveProfile()
         if (!activeProfile.requiresWifi) {
             btnEnableLocation.visibility = View.GONE
-            pillWifi.text = "Modo BT / USB"
-            pillWifi.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+            val usbState = carConnectionManager.getUsbConnectionState()
+            currentUsbState = usbState
+            pillWifi.text = usbState.shortPillLabel
+            val pillColor = if (usbState.isCableConnected) R.color.accent_green else R.color.accent_cyan
+            pillWifi.setTextColor(ContextCompat.getColor(this, pillColor))
             return
         }
 
@@ -4758,17 +4866,24 @@ class MainActivity : AppCompatActivity() {
                         delay(1000)
                     }
                 } else {
+                    val usbState = carConnectionManager.getUsbConnectionState()
+                    currentUsbState = usbState
                     val isBtNowConnected = btConnected || connectedBluetoothVehicle == vehicle
-                    if (!isBtNowConnected) {
+                    if (!isBtNowConnected && !usbState.isAndroidAutoCable) {
                         if (connectedBluetoothVehicle == vehicle) {
                             clearStaleBluetoothConnectionIfNeeded(null)
                         }
                         resetVehicleButtonsAfterFlow(
-                            "⚠️ [${vehicle.displayName}] No se pudo conectar al Bluetooth '$targetName'. Acércate al coche o enciende el contacto."
+                            "⚠️ [${vehicle.displayName}] No se pudo conectar al Bluetooth '$targetName' ni se detectó Android Auto por cable USB."
                         )
                         return@launch
                     }
-                    verifiedTransportSummary = "BT ($targetName)"
+                    verifiedTransportSummary = when {
+                        isBtNowConnected && usbState.isAndroidAutoCable -> "BT ($targetName) + Android Auto USB"
+                        isBtNowConnected && usbState.isCableConnected -> "BT ($targetName) + Cable USB"
+                        usbState.isAndroidAutoCable -> "Android Auto por cable USB"
+                        else -> "BT ($targetName)"
+                    }
                     for (sec in delaySec downTo 1) {
                         setRunningUi(
                             vehicle = vehicle,
